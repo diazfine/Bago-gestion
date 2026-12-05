@@ -28,6 +28,7 @@ export default defineConfig(() => {
         },
       },
     ],
+    base: '/Bago-gestion/',
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),
