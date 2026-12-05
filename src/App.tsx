@@ -172,12 +172,7 @@ const UnifiedShell: React.FC = () => {
           {/* Brand Logo */}
           <div className="flex items-center justify-between gap-2 pb-4 border-b border-slate-100">
             <div className="flex items-center gap-3 min-w-0">
-              <img
-                src={BAGO_LOGO_URL}
-                alt="BAGO"
-                className="h-10 w-10 object-contain rounded-lg shrink-0"
-                referrerPolicy="no-referrer"
-              />
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#082240] text-xs font-extrabold text-white">BAGO</div>
               <div className="min-w-0">
                 <div className="text-sm font-extrabold text-[#0B2240] truncate">
                   BAGO Gestion
