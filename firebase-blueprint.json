@@ -1,0 +1,241 @@
+{
+  "entities": {
+    "BackofficeUser": {
+      "title": "BackofficeUser",
+      "description": "Compte utilisateur du portail unifié BAGO et droits RBAC par route.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "firebaseUid": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "roleCode": {
+          "type": "string",
+          "enum": ["super_admin", "admin_logistique", "direction_generale", "responsable_finances"]
+        },
+        "roleTitle": { "type": "string", "maxLength": 120 },
+        "isActive": { "type": "boolean" },
+        "mfaEnabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "firebaseUid", "fullName", "email", "roleCode", "isActive"]
+    },
+    "Driver": {
+      "title": "Driver",
+      "description": "Transporteur Bago Pro, catégorie véhicule et dossier CNI recto/verso.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "firebaseUid": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "vehicleCode": {
+          "type": "string",
+          "enum": ["moto", "tricycle", "pickup", "camionnette", "camion_plateau", "grand_camion"]
+        },
+        "vehiclePlate": { "type": "string", "maxLength": 32 },
+        "isOnline": { "type": "boolean" },
+        "verificationStatus": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "walletBalanceXOF": { "type": "number" },
+        "prepaidCreditXOF": { "type": "number" },
+        "updatedAtIso": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "firebaseUid", "fullName", "vehicleCode", "verificationStatus"]
+    },
+    "Client": {
+      "title": "Client",
+      "description": "Compte expéditeur ou destinataire Bago Client.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "firebaseUid": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "city": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "updatedAtIso": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "firebaseUid", "fullName", "status"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Course logistique synchronisée entre Bago Client, Bago Pro et Portail Unifié.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clientId": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "zoneCity": { "type": "string", "maxLength": 64 },
+        "vehicleCode": {
+          "type": "string",
+          "enum": ["moto", "tricycle", "pickup", "camionnette", "camion_plateau", "grand_camion"]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "searching_driver",
+            "driver_assigned",
+            "en_route_pickup",
+            "loading",
+            "in_transit",
+            "unloading",
+            "driver_completed",
+            "delivered",
+            "cancelled"
+          ]
+        },
+        "totalPriceXOF": { "type": "number" },
+        "commissionRatePercent": { "type": "number" },
+        "updatedAtIso": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "clientId", "vehicleCode", "status", "totalPriceXOF"]
+    },
+    "SystemConfig": {
+      "title": "SystemConfig",
+      "description": "Configuration technique globale (Maps, Wave/OM, Firebase, barèmes).",
+      "type": "object",
+      "properties": {
+        "configKey": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAtIso": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["configKey"]
+    },
+    "CashoutRequest": {
+      "title": "CashoutRequest",
+      "description": "Demande de retrait Wave ou Orange Money d'un chauffeur Bago Pro.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "driverId": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "amountXOF": { "type": "number" },
+        "method": { "type": "string", "enum": ["wave", "orange_money"] },
+        "status": { "type": "string", "enum": ["pending", "completed", "rejected"] }
+      },
+      "required": ["id", "driverId", "amountXOF", "method", "status"]
+    },
+    "FinancialTransaction": {
+      "title": "FinancialTransaction",
+      "description": "Mouvement financier immuable (dépôt, commission, retrait).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "driverId": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["deposit", "commission_deduction", "cashout_payout", "course_settlement"] },
+        "amountXOF": { "type": "number" }
+      },
+      "required": ["id", "driverId", "type", "amountXOF"]
+    },
+    "BillingInvoice": {
+      "title": "BillingInvoice",
+      "description": "Facture générée pour une course BAGO.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "invoiceNumber": { "type": "string", "maxLength": 64 },
+        "orderId": { "type": "string", "maxLength": 64 },
+        "grossAmountXOF": { "type": "number" }
+      },
+      "required": ["id", "invoiceNumber", "orderId", "grossAmountXOF"]
+    },
+    "StrategicDirective": {
+      "title": "StrategicDirective",
+      "description": "Orientation stratégique de la Direction BAGO.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["on_track", "at_risk", "achieved"] },
+        "progressPercent": { "type": "number" }
+      },
+      "required": ["id", "title", "status", "progressPercent"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Journal immuable d'audit et sécurité.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "domain": { "type": "string", "enum": ["administrateur", "administration", "direction", "finances"] },
+        "severity": { "type": "string", "enum": ["info", "warning", "critical"] },
+        "summary": { "type": "string", "maxLength": 240 }
+      },
+      "required": ["id", "domain", "severity", "summary"]
+    },
+    "Warehouse": {
+      "title": "Warehouse",
+      "description": "Dépôt ou hangar logistique BAGO.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 160 },
+        "status": { "type": "string", "enum": ["operational", "maintenance", "full"] }
+      },
+      "required": ["id", "title", "status"]
+    },
+    "Incident": {
+      "title": "Incident",
+      "description": "Incident d'urgence terrain.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderId": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["open", "in_progress", "resolved"] }
+      },
+      "required": ["id", "orderId", "status"]
+    }
+  },
+  "firestore": {
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/BackofficeUser" },
+      "description": "Registre des administrateurs autorisés pour contrôle RBAC."
+    },
+    "/backoffice_users/{userId}": {
+      "schema": { "$ref": "#/entities/BackofficeUser" },
+      "description": "Comptes back-office et permissions par espace."
+    },
+    "/drivers/{driverId}": {
+      "schema": { "$ref": "#/entities/Driver" },
+      "description": "Transporteurs Bago Pro et documents d'identité CNI recto/verso."
+    },
+    "/clients/{clientId}": {
+      "schema": { "$ref": "#/entities/Client" },
+      "description": "Comptes Bago Client et historique."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Commandes et courses logistiques."
+    },
+    "/warehouses/{warehouseId}": {
+      "schema": { "$ref": "#/entities/Warehouse" },
+      "description": "Entrepôts et dépôts relais."
+    },
+    "/incidents/{incidentId}": {
+      "schema": { "$ref": "#/entities/Incident" },
+      "description": "Incidents d'urgence opérationnels."
+    },
+    "/strategic_directives/{directiveId}": {
+      "schema": { "$ref": "#/entities/StrategicDirective" },
+      "description": "Orientations stratégiques de la Direction."
+    },
+    "/system_config/{configKey}": {
+      "schema": { "$ref": "#/entities/SystemConfig" },
+      "description": "Configuration technique globale et grille tarifaire."
+    },
+    "/cashout_requests/{cashoutId}": {
+      "schema": { "$ref": "#/entities/CashoutRequest" },
+      "description": "Demandes de versement Wave et Orange Money."
+    },
+    "/wallets_transactions/{txId}": {
+      "schema": { "$ref": "#/entities/FinancialTransaction" },
+      "description": "Journal immuable des transactions financières."
+    },
+    "/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/BillingInvoice" },
+      "description": "Factures émises par course."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Journal d'audit et sécurité."
+    }
+  }
+}

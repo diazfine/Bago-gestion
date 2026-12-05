@@ -1,0 +1,351 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =========================================================================
+    // PILLIER 0 : FILET DE SÉCURITÉ GLOBAL (DEFAULT DENY)
+    // =========================================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // PRIMITIVES GLOBALES DURCIES
+    // =========================================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 2 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isAdmin() {
+      return isVerifiedEmail() && (
+        request.auth.token.email == 'diazfine@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // =========================================================================
+    // VALIDATION BLUEPRINTS PAR ENTITÉ
+    // =========================================================================
+    function isValidAdminDoc(data) {
+      return data.keys().hasAll(['uid', 'email', 'role']) &&
+        data.keys().hasOnly(['uid', 'email', 'role', 'createdAt']) &&
+        data.uid is string && data.uid.size() <= 128 &&
+        data.email is string && data.email.size() <= 160 &&
+        data.role is string && data.role.size() <= 40;
+    }
+
+    function isValidBackofficeUser(data) {
+      return data.keys().hasAll(['id', 'firebaseUid', 'fullName', 'email', 'roleCode', 'allowedSpaces', 'isActive']) &&
+        data.keys().hasOnly([
+          'id', 'firebaseUid', 'fullName', 'email', 'phone', 'roleCode',
+          'roleTitle', 'allowedSpaces', 'permissions', 'isActive',
+          'mfaEnabled', 'lastLoginAt', 'createdAt', 'updatedAtIso'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.firebaseUid) &&
+        data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120 &&
+        data.email is string && data.email.size() >= 5 && data.email.size() <= 160 &&
+        data.roleCode in ['super_admin', 'admin_logistique', 'direction_generale', 'responsable_finances'] &&
+        data.allowedSpaces is list && data.allowedSpaces.size() >= 1 && data.allowedSpaces.size() <= 4 &&
+        data.allowedSpaces[0] is string &&
+        data.isActive is bool;
+    }
+
+    function isValidDriver(data) {
+      return data.keys().hasAll(['id', 'firebaseUid', 'fullName', 'vehicleCode', 'verificationStatus', 'isOnline']) &&
+        data.keys().hasOnly([
+          'id', 'firebaseUid', 'fullName', 'phone', 'photoUrl', 'companyName',
+          'vehicleCode', 'vehicleDisplayLabel', 'vehicleModel', 'vehiclePlate',
+          'rating', 'totalMissions', 'completedMissions', 'acceptanceRatePercent',
+          'isOnline', 'verificationStatus', 'documents', 'currentLocationName',
+          'currentCoords', 'registeredDate', 'updatedAtIso', 'walletBalanceXOF',
+          'prepaidCreditXOF'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.firebaseUid) &&
+        data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120 &&
+        data.vehicleCode in ['moto', 'tricycle', 'pickup', 'camionnette', 'camion_plateau', 'grand_camion'] &&
+        data.verificationStatus in ['pending', 'approved', 'rejected'] &&
+        data.isOnline is bool;
+    }
+
+    function isValidClient(data) {
+      return data.keys().hasAll(['id', 'firebaseUid', 'fullName', 'status']) &&
+        data.keys().hasOnly([
+          'id', 'firebaseUid', 'fullName', 'phone', 'role', 'city',
+          'totalOrdersCount', 'totalSpentXOF', 'status', 'suspensionReason',
+          'createdAt', 'lastOrderDate', 'updatedAtIso'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.firebaseUid) &&
+        data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120 &&
+        data.status in ['active', 'suspended'];
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll(['id', 'clientId', 'vehicleCode', 'status', 'totalPriceXOF']) &&
+        data.keys().hasOnly([
+          'id', 'clientId', 'clientName', 'clientPhone', 'pickupLocation',
+          'deliveryLocation', 'pickupCoords', 'deliveryCoords', 'zoneCity',
+          'vehicleCode', 'cargoType', 'distanceKm', 'status', 'assignedDriverId',
+          'assignedDriverName', 'assignedDriverPlate', 'liveProgressPercent',
+          'pickupResponseMinutes', 'paymentMethod', 'paymentStatus',
+          'totalPriceXOF', 'commissionRatePercent', 'platformCommissionXOF',
+          'driverNetEarningsXOF', 'cancellationReason', 'createdAt',
+          'createdAtIso', 'updatedAtIso'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.clientId) &&
+        data.vehicleCode in ['moto', 'tricycle', 'pickup', 'camionnette', 'camion_plateau', 'grand_camion'] &&
+        data.status in [
+          'searching_driver', 'driver_assigned', 'en_route_pickup', 'loading',
+          'in_transit', 'unloading', 'driver_completed', 'delivered', 'cancelled'
+        ] &&
+        data.totalPriceXOF is number && data.totalPriceXOF >= 0;
+    }
+
+    function isValidSystemConfig(data) {
+      return data.keys().hasAll(['configKey', 'payload']) &&
+        data.keys().hasOnly(['configKey', 'payload', 'updatedAtIso']) &&
+        data.configKey is string && data.configKey.size() <= 64 &&
+        data.payload is map;
+    }
+
+    function isValidCashoutRequest(data) {
+      return data.keys().hasAll(['id', 'driverId', 'amountXOF', 'method', 'status']) &&
+        data.keys().hasOnly([
+          'id', 'driverId', 'driverName', 'driverPlate', 'amountXOF', 'method',
+          'destinationPhone', 'isPrimaryPhone', 'status', 'requestedAt',
+          'completedAt', 'payoutReference'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.driverId) &&
+        data.amountXOF is number && data.amountXOF > 0 &&
+        data.method in ['wave', 'orange_money'] &&
+        data.status in ['pending', 'completed', 'rejected'];
+    }
+
+    function isValidTransaction(data) {
+      return data.keys().hasAll(['id', 'driverId', 'type', 'amountXOF']) &&
+        data.keys().hasOnly([
+          'id', 'driverId', 'driverName', 'type', 'amountXOF',
+          'balanceBeforeXOF', 'balanceAfterXOF', 'orderId', 'channel',
+          'timestamp', 'referenceNumber'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.driverId) &&
+        data.type in ['deposit', 'commission_deduction', 'cashout_payout', 'course_settlement'] &&
+        data.amountXOF is number && data.amountXOF >= 0;
+    }
+
+    function isValidInvoice(data) {
+      return data.keys().hasAll(['id', 'invoiceNumber', 'orderId', 'grossAmountXOF']) &&
+        data.keys().hasOnly([
+          'id', 'invoiceNumber', 'orderId', 'clientName', 'driverName',
+          'zoneCity', 'grossAmountXOF', 'commissionRatePercent',
+          'bagoCommissionXOF', 'driverNetEarningsXOF', 'paymentMethod',
+          'status', 'issuedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.invoiceNumber is string && data.invoiceNumber.size() <= 64 &&
+        data.grossAmountXOF is number && data.grossAmountXOF >= 0;
+    }
+
+    function isValidDirective(data) {
+      return data.keys().hasAll(['id', 'title', 'status', 'progressPercent']) &&
+        data.keys().hasOnly([
+          'id', 'title', 'horizon', 'targetZone', 'kpiTarget',
+          'progressPercent', 'status', 'ownerName', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.title is string && data.title.size() <= 200 &&
+        data.status in ['on_track', 'at_risk', 'achieved'] &&
+        data.progressPercent is number && data.progressPercent >= 0 && data.progressPercent <= 100;
+    }
+
+    function isValidWarehouse(data) {
+      return data.keys().hasAll(['id', 'title', 'status']) &&
+        data.keys().hasOnly([
+          'id', 'title', 'city', 'locationLabel', 'surfaceM2',
+          'occupancyPercent', 'status', 'coords', 'ownerName', 'ownerPhone'
+        ]) &&
+        isValidId(data.id) &&
+        data.title is string && data.title.size() <= 160 &&
+        data.status in ['operational', 'maintenance', 'full'];
+    }
+
+    function isValidIncident(data) {
+      return data.keys().hasAll(['id', 'orderId', 'status']) &&
+        data.keys().hasOnly([
+          'id', 'orderId', 'severity', 'category', 'reporterRole',
+          'reporterName', 'reporterPhone', 'locationLabel', 'description',
+          'status', 'resolutionNote', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.status in ['open', 'in_progress', 'resolved'];
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['id', 'domain', 'severity', 'summary']) &&
+        data.keys().hasOnly([
+          'id', 'timestamp', 'isoTimestamp', 'domain', 'severity',
+          'actorName', 'actorRole', 'actionType', 'summary', 'details', 'targetId'
+        ]) &&
+        isValidId(data.id) &&
+        data.domain in ['administrateur', 'administration', 'direction', 'finances'] &&
+        data.severity in ['info', 'warning', 'critical'] &&
+        data.summary is string && data.summary.size() <= 240;
+    }
+
+    // =========================================================================
+    // RÈGLES PAR COLLECTION
+    // =========================================================================
+    match /admins/{adminUid} {
+      allow get: if isSignedIn() && (request.auth.uid == adminUid || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(adminUid) && isValidAdminDoc(incoming());
+      allow delete: if isAdmin();
+    }
+
+    match /backoffice_users/{userId} {
+      allow get: if isAdmin() || (isSignedIn() && existing().firebaseUid == request.auth.uid);
+      allow list: if isAdmin() || (isSignedIn() && existing().firebaseUid == request.auth.uid);
+      allow create: if isAdmin() && isValidId(userId) && isValidBackofficeUser(incoming());
+      allow update: if isAdmin() && isValidId(userId) && isValidBackofficeUser(incoming());
+      allow delete: if isAdmin();
+    }
+
+    match /drivers/{driverId} {
+      allow get: if isAdmin() || (isSignedIn() && existing().firebaseUid == request.auth.uid);
+      allow list: if isAdmin() || (isSignedIn() && existing().firebaseUid == request.auth.uid);
+      allow create: if isAdmin() && isValidId(driverId) && isValidDriver(incoming());
+      allow update: if isSignedIn() && isValidId(driverId) && isValidDriver(incoming()) && (
+        isAdmin() || (
+          existing().firebaseUid == request.auth.uid &&
+          incoming().firebaseUid == existing().firebaseUid &&
+          incoming().verificationStatus == existing().verificationStatus &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['isOnline', 'currentLocationName', 'currentCoords', 'updatedAtIso'])
+        )
+      );
+      allow delete: if isAdmin();
+    }
+
+    match /clients/{clientId} {
+      allow get: if isAdmin() || (isSignedIn() && existing().firebaseUid == request.auth.uid);
+      allow list: if isAdmin() || (isSignedIn() && existing().firebaseUid == request.auth.uid);
+      allow create: if isValidId(clientId) && isValidClient(incoming()) && (
+        isAdmin() || (
+          isVerifiedEmail() &&
+          incoming().firebaseUid == request.auth.uid &&
+          incoming().status == 'active'
+        )
+      );
+      allow update: if isSignedIn() && isValidId(clientId) && isValidClient(incoming()) && (
+        isAdmin() || (
+          existing().firebaseUid == request.auth.uid &&
+          incoming().firebaseUid == existing().firebaseUid &&
+          incoming().status == existing().status &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'phone', 'city', 'updatedAtIso'])
+        )
+      );
+      allow delete: if isAdmin();
+    }
+
+    match /orders/{orderId} {
+      allow get: if isAdmin() || (
+        isSignedIn() && (existing().clientId == request.auth.uid || existing().assignedDriverId == request.auth.uid)
+      );
+      allow list: if isAdmin() || (
+        isSignedIn() && (existing().clientId == request.auth.uid || existing().assignedDriverId == request.auth.uid)
+      );
+      allow create: if isValidId(orderId) && isValidOrder(incoming()) && (
+        isAdmin() || (
+          isVerifiedEmail() &&
+          incoming().clientId == request.auth.uid &&
+          incoming().status == 'searching_driver'
+        )
+      );
+      allow update: if isSignedIn() && isValidId(orderId) && isValidOrder(incoming()) && (
+        isAdmin() || (
+          !(existing().status in ['delivered', 'cancelled']) &&
+          (existing().clientId == request.auth.uid || existing().assignedDriverId == request.auth.uid) &&
+          incoming().clientId == existing().clientId &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'liveProgressPercent', 'updatedAtIso'])
+        )
+      );
+      allow delete: if isAdmin();
+    }
+
+    match /warehouses/{warehouseId} {
+      allow get, list: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(warehouseId) && isValidWarehouse(incoming());
+      allow delete: if isAdmin();
+    }
+
+    match /incidents/{incidentId} {
+      allow get, list: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(incidentId) && isValidIncident(incoming());
+      allow delete: if isAdmin();
+    }
+
+    match /strategic_directives/{directiveId} {
+      allow get, list: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(directiveId) && isValidDirective(incoming());
+      allow delete: if isAdmin();
+    }
+
+    match /system_config/{configKey} {
+      allow get, list: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(configKey) && isValidSystemConfig(incoming());
+      allow delete: if isAdmin();
+    }
+
+    match /cashout_requests/{cashoutId} {
+      allow get, list: if isAdmin() || (isSignedIn() && existing().driverId == request.auth.uid);
+      allow create: if isValidId(cashoutId) && isValidCashoutRequest(incoming()) && (
+        isAdmin() || (
+          isVerifiedEmail() &&
+          incoming().driverId == request.auth.uid &&
+          incoming().status == 'pending'
+        )
+      );
+      allow update: if isAdmin() && isValidId(cashoutId) && isValidCashoutRequest(incoming());
+      allow delete: if isAdmin();
+    }
+
+    match /wallets_transactions/{txId} {
+      allow get, list: if isAdmin() || (isSignedIn() && existing().driverId == request.auth.uid);
+      allow create: if isAdmin() && isValidId(txId) && isValidTransaction(incoming());
+      allow update, delete: if false;
+    }
+
+    match /invoices/{invoiceId} {
+      allow get, list: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(invoiceId) && isValidInvoice(incoming());
+      allow delete: if isAdmin();
+    }
+
+    match /audit_logs/{logId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin() && isValidId(logId) && isValidAuditLog(incoming());
+      allow update, delete: if false;
+    }
+  }
+}

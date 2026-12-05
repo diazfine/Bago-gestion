@@ -1,0 +1,4384 @@
+bago-management-web/
+├── package.json
+├── server.ts
+└── src/
+    ├── App.tsx
+    ├── types/
+    │   └── management.ts
+    ├── data/
+    │   └── managementSeed.ts
+    ├── utils/
+    │   ├── pricingEngine.ts
+    │   └── ecosystemSync.ts
+    ├── context/
+    │   └── ManagementEcosystemContext.tsx
+    └── pages/
+        ├── AdministrationPage.tsx   (/administrateur & /administration)
+        ├── DirectionPage.tsx        (/direction)
+        └── FinancesPage.tsx         (/finances)
+
+{
+  "name": "bago-management-web",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx server.ts",
+    "start": "tsx server.ts",
+    "build": "vite build",
+    "lint": "tsc --noEmit"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "lucide-react": "^0.546.0",
+    "react": "^19.0.1",
+    "react-dom": "^19.0.1",
+    "react-router-dom": "^7.5.0",
+    "ws": "^8.23.0"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.14.0",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.1.1",
+    "tailwindcss": "^4.3.3",
+    "tsx": "^4.21.0",
+    "typescript": "^5.8.0",
+    "vite": "^6.2.0"
+  }
+}
+
+// ============================================================================
+// TYPES PARTAGÉS DE L'ÉCOSYSTÈME BAGO (COMPATIBLES CLIENT & BAGO PRO)
+// ============================================================================
+
+export type VehicleCode =
+  | 'moto'
+  | 'tricycle'
+  | 'pickup' // Affiché obligatoirement comme "Petit Fourgon"
+  | 'camionnette'
+  | 'camion_plateau'
+  | 'grand_camion';
+
+export interface VehicleCategorySpec {
+  code: VehicleCode;
+  displayName: string; // Ex: 'Petit Fourgon' pour 'pickup'
+  legacyLabel: string;
+  maxWeightKg: number;
+  maxVolumeM3: number;
+  baseFeeXOF: number;
+  ratePerKmXOF: number;
+  description: string;
+}
+
+export type OrderStatus =
+  | 'searching_driver'
+  | 'driver_assigned'
+  | 'en_route_pickup'
+  | 'loading'
+  | 'in_transit'
+  | 'unloading'
+  | 'driver_completed'
+  | 'delivered'
+  | 'cancelled';
+
+export type RouteSpace = 'administration' | 'direction' | 'finances';
+
+// ============================================================================
+// 1. DOMAINE ADMINISTRATION & LOGISTIQUE (/administrateur, /administration)
+// ============================================================================
+
+export type DocumentCheckStatus = 'pending' | 'approved' | 'rejected';
+
+export interface DriverDocumentRecord {
+  number: string;
+  expiryDate: string;
+  photoUrl: string;
+  status: DocumentCheckStatus;
+  rejectionReason?: string;
+}
+
+export interface DriverVerificationDocs {
+  cni: DriverDocumentRecord;
+  permis: DriverDocumentRecord;
+  carteGrise: DriverDocumentRecord;
+}
+
+export interface ManagedDriver {
+  id: string;
+  fullName: string;
+  phone: string;
+  photoUrl: string;
+  companyName?: string;
+  vehicleCode: VehicleCode;
+  vehicleDisplayLabel: string;
+  vehicleModel: string;
+  vehiclePlate: string;
+  rating: number;
+  totalMissions: number;
+  isOnline: boolean;
+  verificationStatus: 'pending' | 'approved' | 'rejected';
+  documents: DriverVerificationDocs;
+  currentLocationName: string;
+  currentCoords: [number, number];
+  registeredDate: string;
+  // Soldes financiers lus uniquement par le domaine Finances
+  walletBalanceXOF: number;
+  prepaidCreditXOF: number;
+}
+
+export interface ManagedClient {
+  id: string;
+  fullName: string;
+  phone: string;
+  role: 'sender' | 'recipient' | 'both';
+  city: string;
+  totalOrdersCount: number;
+  totalSpentXOF: number;
+  status: 'active' | 'suspended';
+  suspensionReason?: string;
+  createdAt: string;
+  lastOrderDate?: string;
+}
+
+export interface LogisticsOrder {
+  id: string;
+  clientId: string;
+  clientName: string;
+  clientPhone: string;
+  pickupLocation: string;
+  deliveryLocation: string;
+  pickupCoords: [number, number];
+  deliveryCoords: [number, number];
+  zoneCity: string;
+  vehicleCode: VehicleCode;
+  cargoType: string;
+  distanceKm: number;
+  status: OrderStatus;
+  assignedDriverId: string | null;
+  assignedDriverName: string | null;
+  assignedDriverPlate: string | null;
+  liveProgressPercent: number;
+  pickupResponseMinutes: number;
+  paymentMethod: 'wave' | 'orange_money' | 'cash' | 'card';
+  paymentStatus: 'pending' | 'paid';
+  totalPriceXOF: number;
+  commissionRatePercent: number;
+  platformCommissionXOF: number;
+  driverNetEarningsXOF: number;
+  cancellationReason?: string;
+  createdAt: string;
+  createdAtIso: string;
+}
+
+export interface WarehouseDepot {
+  id: string;
+  title: string;
+  city: string;
+  locationLabel: string;
+  surfaceM2: number;
+  occupancyPercent: number;
+  status: 'operational' | 'maintenance' | 'full';
+  coords: [number, number];
+  ownerName: string;
+  ownerPhone: string;
+}
+
+export interface EmergencyIncident {
+  id: string;
+  orderId: string;
+  severity: 'critical' | 'high' | 'medium';
+  category: 'accident_panne' | 'retard_critique' | 'litige_colis' | 'securite';
+  reporterRole: 'Chauffeur' | 'Client';
+  reporterName: string;
+  reporterPhone: string;
+  locationLabel: string;
+  description: string;
+  status: 'open' | 'in_progress' | 'resolved';
+  resolutionNote?: string;
+  createdAt: string;
+}
+
+// ============================================================================
+// 2. DOMAINE DIRECTION & PILOTAGE EXÉCUTIF (/direction)
+// ============================================================================
+
+export type ExecutiveRoleCode =
+  | 'directeur_general'
+  | 'directeur_operations'
+  | 'directeur_financier'
+  | 'auditeur_executif';
+
+export interface ExecutiveAccessProfile {
+  id: string;
+  fullName: string;
+  email: string;
+  roleCode: ExecutiveRoleCode;
+  roleTitle: string;
+  allowedSpaces: RouteSpace[];
+  permissions: {
+    canOverrideOrders: boolean;
+    canManageRoles: boolean;
+    canApproveFinancePolicies: boolean;
+    canExportAudit: boolean;
+  };
+  isActive: boolean;
+  lastLoginAt: string;
+}
+
+export interface ZoneVolumeMetric {
+  zone: string;
+  totalOrders: number;
+  deliveredOrders: number;
+  acceptanceRatePercent: number;
+  avgPickupMinutes: number;
+  grossRevenueXOF: number;
+}
+
+export interface GrowthSeriesPoint {
+  period: string;
+  newDrivers: number;
+  newClients: number;
+  totalRides: number;
+  completedRides: number;
+}
+
+export interface AuditDecisionLog {
+  id: string;
+  timestamp: string;
+  domain: RouteSpace;
+  actorName: string;
+  actorRole: string;
+  actionType:
+    | 'driver_doc_validation'
+    | 'order_reassigned'
+    | 'order_cancelled'
+    | 'emergency_resolved'
+    | 'client_status_changed'
+    | 'role_permission_updated'
+    | 'commission_rate_updated'
+    | 'cashout_validated'
+    | 'invoice_generated';
+  summary: string;
+  details: string;
+  targetId?: string;
+}
+
+// ============================================================================
+// 3. DOMAINE FINANCES & COMPTABILITÉ (/finances)
+// ============================================================================
+
+export interface PricingRuleConfig {
+  commissionRatePercent: number; // Par défaut 15% (gain net chauffeur = 85%)
+  porterFeeXOF: number;
+  longDistanceTollXOF: number;
+  minimumCommissionReserveXOF: number;
+}
+
+export interface FinancialTransaction {
+  id: string;
+  driverId: string;
+  driverName: string;
+  type: 'deposit' | 'commission_deduction' | 'cashout_payout' | 'course_settlement';
+  amountXOF: number;
+  balanceBeforeXOF: number;
+  balanceAfterXOF: number;
+  orderId?: string;
+  channel: 'wave' | 'orange_money' | 'cash_agency' | 'bank_transfer' | 'auto_deduction';
+  timestamp: string;
+  referenceNumber: string;
+}
+
+export interface DriverCashoutRequest {
+  id: string;
+  driverId: string;
+  driverName: string;
+  driverPlate: string;
+  amountXOF: number;
+  method: 'wave' | 'orange_money';
+  destinationPhone: string;
+  isPrimaryPhone: boolean;
+  status: 'pending' | 'completed' | 'rejected';
+  requestedAt: string;
+  completedAt?: string;
+  payoutReference?: string;
+}
+
+export interface BillingInvoiceRecord {
+  id: string;
+  invoiceNumber: string;
+  orderId: string;
+  clientName: string;
+  driverName: string;
+  zoneCity: string;
+  grossAmountXOF: number;
+  commissionRatePercent: number;
+  bagoCommissionXOF: number;
+  driverNetEarningsXOF: number;
+  paymentMethod: string;
+  status: 'issued' | 'settled';
+  issuedAt: string;
+}
+
+import { VehicleCategorySpec, VehicleCode } from '../types/management';
+
+export const VEHICLE_CATALOG: Record<VehicleCode, VehicleCategorySpec> = {
+  moto: {
+    code: 'moto',
+    displayName: 'Moto Express',
+    legacyLabel: 'Moto Express (< 30 kg)',
+    maxWeightKg: 30,
+    maxVolumeM3: 0.15,
+    baseFeeXOF: 500,
+    ratePerKmXOF: 200,
+    description: 'Petits colis, plis urgents et livraisons rapides intra-urbaines.',
+  },
+  tricycle: {
+    code: 'tricycle',
+    displayName: 'Tricycle Cargo',
+    legacyLabel: 'Triporteur / Tricycle (< 300 kg)',
+    maxWeightKg: 300,
+    maxVolumeM3: 1.5,
+    baseFeeXOF: 1500,
+    ratePerKmXOF: 350,
+    description: 'Cartons, courses de marché et petits équipements urbains.',
+  },
+  pickup: {
+    code: 'pickup',
+    displayName: 'Petit Fourgon',
+    legacyLabel: 'Pick-up 1 Tonne (< 1000 kg)',
+    maxWeightKg: 1000,
+    maxVolumeM3: 4.5,
+    baseFeeXOF: 2500,
+    ratePerKmXOF: 500,
+    description: 'Petit Fourgon / Pick-up 1T pour denrées, quincaillerie et déménagements légers.',
+  },
+  camionnette: {
+    code: 'camionnette',
+    displayName: 'Camionnette 3.5T',
+    legacyLabel: 'Fourgon / Camionnette 3.5T',
+    maxWeightKg: 3500,
+    maxVolumeM3: 14,
+    baseFeeXOF: 4000,
+    ratePerKmXOF: 750,
+    description: 'Meubles, palettes commerciales et déménagements complets.',
+  },
+  camion_plateau: {
+    code: 'camion_plateau',
+    displayName: 'Camion Plateau 10T',
+    legacyLabel: 'Camion Plateau 10 Tonnes',
+    maxWeightKg: 10000,
+    maxVolumeM3: 28,
+    baseFeeXOF: 7500,
+    ratePerKmXOF: 1000,
+    description: 'Matériaux BTP, fers à béton et lots inter-régionaux.',
+  },
+  grand_camion: {
+    code: 'grand_camion',
+    displayName: 'Grand Camion 25T',
+    legacyLabel: 'Grand Camion 25 Tonnes',
+    maxWeightKg: 25000,
+    maxVolumeM3: 55,
+    baseFeeXOF: 12000,
+    ratePerKmXOF: 1500,
+    description: 'Fret lourd national, conteneurs et palettes industrielles.',
+  },
+};
+
+export const VEHICLE_CATEGORIES_LIST: VehicleCategorySpec[] = [
+  VEHICLE_CATALOG.moto,
+  VEHICLE_CATALOG.tricycle,
+  VEHICLE_CATALOG.pickup,
+  VEHICLE_CATALOG.camionnette,
+  VEHICLE_CATALOG.camion_plateau,
+  VEHICLE_CATALOG.grand_camion,
+];
+
+export interface CoursePricingCalculation {
+  vehicleCode: VehicleCode;
+  vehicleLabel: string;
+  baseFeeXOF: number;
+  distanceKm: number;
+  ratePerKmXOF: number;
+  distanceCostXOF: number;
+  tollFeeXOF: number;
+  portersCostXOF: number;
+  grossTotalXOF: number;
+  commissionRatePercent: number;
+  bagoCommissionXOF: number;
+  driverNetEarningsXOF: number;
+  driverSharePercent: number;
+  formulaSummary: string;
+}
+
+export function calculateCoursePricing(params: {
+  vehicleCode: VehicleCode;
+  distanceKm: number;
+  commissionRatePercent?: number;
+  portersCount?: number;
+  includeToll?: boolean;
+}): CoursePricingCalculation {
+  const spec = VEHICLE_CATALOG[params.vehicleCode] || VEHICLE_CATALOG.pickup;
+  const km = Math.max(1, Math.round(params.distanceKm * 10) / 10);
+  const commissionRatePercent = Math.min(30, Math.max(5, params.commissionRatePercent ?? 15));
+  const driverSharePercent = 100 - commissionRatePercent;
+
+  const distanceCostXOF = Math.round(km * spec.ratePerKmXOF);
+  const portersCostXOF = Math.max(0, params.portersCount ?? 0) * 2000;
+  const tollFeeXOF =
+    params.includeToll === false
+      ? 0
+      : km > 35
+      ? params.vehicleCode === 'camion_plateau' || params.vehicleCode === 'grand_camion'
+        ? 3000
+        : 1500
+      : 0;
+
+  const grossTotalXOF = Math.round(spec.baseFeeXOF + distanceCostXOF + portersCostXOF + tollFeeXOF);
+  const bagoCommissionXOF = Math.round((grossTotalXOF * commissionRatePercent) / 100);
+  const driverNetEarningsXOF = grossTotalXOF - bagoCommissionXOF;
+
+  return {
+    vehicleCode: spec.code,
+    vehicleLabel: spec.displayName,
+    baseFeeXOF: spec.baseFeeXOF,
+    distanceKm: km,
+    ratePerKmXOF: spec.ratePerKmXOF,
+    distanceCostXOF,
+    tollFeeXOF,
+    portersCostXOF,
+    grossTotalXOF,
+    commissionRatePercent,
+    bagoCommissionXOF,
+    driverNetEarningsXOF,
+    driverSharePercent,
+    formulaSummary: `${spec.baseFeeXOF.toLocaleString('fr-FR')} F base + (${km} km × ${spec.ratePerKmXOF} F) + ${portersCostXOF.toLocaleString('fr-FR')} F manut. + ${tollFeeXOF.toLocaleString('fr-FR')} F péage = ${grossTotalXOF.toLocaleString('fr-FR')} F`,
+  };
+}
+
+export function formatXOF(amount: number): string {
+  return `${Math.round(amount).toLocaleString('fr-FR')} FCFA`;
+}
+
+const SHARED_CHANNEL_NAME = 'bago_shared_ecosystem_sync_v1';
+const ORDER_CHANNEL_NAME = 'bago_realtime_order_v1';
+const STORAGE_PREFIX = 'bago_mgmt_v1_';
+const TAB_ID = `mgmt-tab-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+export function loadPersistedSlice<T>(key: string, fallback: T): T {
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const raw = window.localStorage.getItem(`${STORAGE_PREFIX}${key}`);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export function saveAndBroadcastSlice<T>(key: string, value: T): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(`${STORAGE_PREFIX}${key}`, JSON.stringify(value));
+    if (typeof BroadcastChannel !== 'undefined') {
+      const ch = new BroadcastChannel(SHARED_CHANNEL_NAME);
+      ch.postMessage({ key, value, senderId: TAB_ID, ts: Date.now() });
+      ch.close();
+    }
+  } catch {
+    // Ignorer les restrictions de quota navigateur
+  }
+}
+
+export function subscribeRealtimeManagementSync(
+  onSliceUpdate: (key: string, value: unknown) => void,
+  onOrderPulse?: (payload: unknown) => void
+): () => void {
+  if (typeof window === 'undefined') return () => {};
+
+  let sharedCh: BroadcastChannel | null = null;
+  let orderCh: BroadcastChannel | null = null;
+  let ws: WebSocket | null = null;
+
+  if (typeof BroadcastChannel !== 'undefined') {
+    try {
+      sharedCh = new BroadcastChannel(SHARED_CHANNEL_NAME);
+      sharedCh.onmessage = (ev) => {
+        if (!ev.data || ev.data.senderId === TAB_ID || !ev.data.key) return;
+        onSliceUpdate(ev.data.key, ev.data.value);
+      };
+
+      orderCh = new BroadcastChannel(ORDER_CHANNEL_NAME);
+      orderCh.onmessage = (ev) => {
+        if (!ev.data || ev.data.senderId === TAB_ID) return;
+        onOrderPulse?.(ev.data);
+      };
+    } catch {
+      // BroadcastChannel indisponible
+    }
+  }
+
+  const handleStorage = (ev: StorageEvent) => {
+    if (!ev.key || !ev.key.startsWith(STORAGE_PREFIX) || !ev.newValue) return;
+    try {
+      onSliceUpdate(ev.key.slice(STORAGE_PREFIX.length), JSON.parse(ev.newValue));
+    } catch {
+      // JSON invalide ignoré
+    }
+  };
+  window.addEventListener('storage', handleStorage);
+
+  try {
+    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+    ws.onmessage = (event) => {
+      try {
+        const msg = JSON.parse(String(event.data || '{}'));
+        if ((msg.type === 'init' || msg.type === 'order:sync') && msg.order) {
+          onOrderPulse?.(msg);
+        }
+      } catch {
+        // Trame ignorée
+      }
+    };
+  } catch {
+    // Mode local sans WebSocket actif
+  }
+
+  return () => {
+    window.removeEventListener('storage', handleStorage);
+    sharedCh?.close();
+    orderCh?.close();
+    ws?.close();
+  };
+}
+
+import {
+  AuditDecisionLog,
+  BillingInvoiceRecord,
+  DriverCashoutRequest,
+  EmergencyIncident,
+  ExecutiveAccessProfile,
+  FinancialTransaction,
+  GrowthSeriesPoint,
+  LogisticsOrder,
+  ManagedClient,
+  ManagedDriver,
+  PricingRuleConfig,
+  WarehouseDepot,
+} from '../types/management';
+
+export const INITIAL_PRICING_CONFIG: PricingRuleConfig = {
+  commissionRatePercent: 15,
+  porterFeeXOF: 2000,
+  longDistanceTollXOF: 3000,
+  minimumCommissionReserveXOF: 2500,
+};
+
+export const INITIAL_DRIVERS: ManagedDriver[] = [
+  {
+    id: 'drv-moto-01',
+    fullName: 'Modou Fall',
+    phone: '+221 77 301 22 88',
+    photoUrl: 'https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?auto=format&fit=crop&w=300&q=80',
+    companyName: 'Dakar Moto Express',
+    vehicleCode: 'moto',
+    vehicleDisplayLabel: 'Moto Express',
+    vehicleModel: 'TVS Star HLX 150cc Box',
+    vehiclePlate: 'DK-8841-MT',
+    rating: 4.9,
+    totalMissions: 489,
+    isOnline: true,
+    verificationStatus: 'approved',
+    documents: {
+      cni: { number: '1754199401289', expiryDate: '2030-04-12', photoUrl: 'https://placehold.co/320x200/0B2240/FFF?text=CNI+Modou+Fall', status: 'approved' },
+      permis: { number: 'SN-DK-2022-11092', expiryDate: '2029-08-20', photoUrl: 'https://placehold.co/320x200/0B2240/FFF?text=Permis+A+Moto', status: 'approved' },
+      carteGrise: { number: 'CG-DK-8841-22', expiryDate: '2027-11-30', photoUrl: 'https://placehold.co/320x200/0B2240/FFF?text=Carte+Grise+Moto', status: 'approved' },
+    },
+    currentLocationName: 'Dakar Plateau · Môle 1',
+    currentCoords: [14.6745, -17.4355],
+    registeredDate: '10 Fév 2026',
+    walletBalanceXOF: 64000,
+    prepaidCreditXOF: 14500,
+  },
+  {
+    id: 'drv-tri-02',
+    fullName: 'Samba Diallo',
+    phone: '+221 76 411 95 02',
+    photoUrl: 'https://images.unsplash.com/photo-1522075469751-3a6694fb2f61?auto=format&fit=crop&w=300&q=80',
+    companyName: 'Diallo Cargo Urbain',
+    vehicleCode: 'tricycle',
+    vehicleDisplayLabel: 'Tricycle Cargo',
+    vehicleModel: 'Piaggio Ape Cargo 200',
+    vehiclePlate: 'DK-3312-TR',
+    rating: 4.8,
+    totalMissions: 210,
+    isOnline: true,
+    verificationStatus: 'approved',
+    documents: {
+      cni: { number: '1782199104412', expiryDate: '2029-01-15', photoUrl: 'https://placehold.co/320x200/0B2240/FFF?text=CNI+Samba+Diallo', status: 'approved' },
+      permis: { number: 'SN-DK-2021-39201', expiryDate: '2028-06-10', photoUrl: 'https://placehold.co/320x200/0B2240/FFF?text=Permis+B+Tricycle', status: 'approved' },
+      carteGrise: { number: 'CG-DK-3312-21', expiryDate: '2027-05-19', photoUrl: 'https://placehold.co/320x200/0B2240/FFF?text=Carte+Grise+Tricycle', status: 'approved' },
+    },
+    currentLocationName: 'Marché Sandaga · Colobane',
+    currentCoords: [14.6855, -17.4495],
+    registeredDate: '18 Mar 2026',
+    walletBalanceXOF: 92000,
+    prepaidCreditXOF: 1800,
+  },
+  {
+    id: 'drv-pickup-03',
+    fullName: 'Ibrahima Ndiaye',
+    phone: '+221 77 815 44 20',
+    photoUrl: 'https://images.unsplash.com/photo-1519085360753-af0119f7cbe7?auto=format&fit=crop&w=300&q=80',
+    companyName: 'Ndiaye Petit Fourgon Services',
+    vehicleCode: 'pickup',
+    vehicleDisplayLabel: 'Petit Fourgon',
+    vehicleModel: 'Toyota Hilux / Petit Fourgon 1T',
+    vehiclePlate: 'DK-5410-EP',
+    rating: 4.9,
+    totalMissions: 162,
+    isOnline: true,
+    verificationStatus: 'approved',
+    documents: {
+      cni: { number: '1699198908741', expiryDate: '2031-03-01', photoUrl: 'https://placehold.co/320x200/0B2240/FFF?text=CNI+Ibrahima+Ndiaye', status: 'approved' },
+      permis: { number: 'SN-DK-2019-77312', expiryDate: '2029-11-12', photoUrl: 'https://placehold.co/320x200/0B2240/FFF?text=Permis+B+Fourgon', status: 'approved' },
+      carteGrise: { number: 'CG-DK-5410-23', expiryDate: '2028-02-22', photoUrl: 'https://placehold.co/320x200/0B2240/FFF?text=Carte+Grise+Petit+Fourgon', status: 'approved' },
+    },
+    currentLocationName: 'Parcelles Assainies · Pikine',
+    currentCoords: [14.7565, -17.4285],
+    registeredDate: '14 Avr 2026',
+    walletBalanceXOF: 145000,
+    prepaidCreditXOF: 25000,
+  },
+  {
+    id: 'drv-camionnette-04',
+    fullName: 'Cheikh Tidiane Bâ',
+    phone: '+221 76 590 12 33',
+    photoUrl: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&w=300&q=80',
+    companyName: 'Bâ & Frères Transport',
+    vehicleCode: 'camionnette',
+    vehicleDisplayLabel: 'Camionnette 3.5T',
+    vehicleModel: 'Hyundai HD72 Fourgon Tôlé',
+    vehiclePlate: 'DK-9931-CZ',
+    rating: 4.7,
+    totalMissions: 184,
+    isOnline: false,
+    verificationStatus: 'pending',
+    documents: {
+      cni: { number: '1802199205543', expiryDate: '2030-07-09', photoUrl: 'https://placehold.co/320x200/0B2240/FFF?text=CNI+Cheikh+Ba', status: 'approved' },
+      permis: { number: 'SN-DK-2020-55910', expiryDate: '2028-09-14', photoUrl: 'https://placehold.co/320x200/FF8C00/0B2240?text=Permis+C1+A+Verifier', status: 'pending' },
+      carteGrise: { number: 'CG-DK-9931-24', expiryDate: '2028-04-18', photoUrl: 'https://placehold.co/320x200/FF8C00/0B2240?text=Carte+Grise+A+Verifier', status: 'pending' },
+    },
+    currentLocationName: 'Rufisque · Zone Sococim',
+    currentCoords: [14.7167, -17.2667],
+    registeredDate: '20 Mai 2026',
+    walletBalanceXOF: 135000,
+    prepaidCreditXOF: 18000,
+  },
+  {
+    id: 'drv-plateau-05',
+    fullName: 'Mamadou Lamine Diop',
+    phone: '+221 77 492 10 38',
+    photoUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=300&q=80',
+    companyName: 'Diop Transport Express SARL',
+    vehicleCode: 'camion_plateau',
+    vehicleDisplayLabel: 'Camion Plateau 10T',
+    vehicleModel: 'Mercedes-Benz Atego 1524',
+    vehiclePlate: 'DK-4921-AZ',
+    rating: 4.9,
+    totalMissions: 342,
+    isOnline: true,
+    verificationStatus: 'approved',
+    documents: {
+      cni: { number: '1720198501122', expiryDate: '2032-01-30', photoUrl: 'https://placehold.co/320x200/0B2240/FFF?text=CNI+Mamadou+Diop', status: 'approved' },
+      permis: { number: 'SN-DK-2018-94821', expiryDate: '2030-06-11', photoUrl: 'https://placehold.co/320x200/0B2240/FFF?text=Permis+C+Poids+Lourd', status: 'approved' },
+      carteGrise: { number: 'CG-DK-4921-21', expiryDate: '2029-12-01', photoUrl: 'https://placehold.co/320x200/0B2240/FFF?text=Carte+Grise+10T', status: 'approved' },
+    },
+    currentLocationName: 'Patte d’Oie · Autoroute Dakar',
+    currentCoords: [14.7302, -17.4485],
+    registeredDate: '12 Jan 2026',
+    walletBalanceXOF: 284500,
+    prepaidCreditXOF: 35000,
+  },
+  {
+    id: 'drv-grand-06',
+    fullName: 'Ousmane Sène',
+    phone: '+221 77 620 44 91',
+    photoUrl: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=300&q=80',
+    companyName: 'Trans-Touba SARL',
+    vehicleCode: 'grand_camion',
+    vehicleDisplayLabel: 'Grand Camion 25T',
+    vehicleModel: 'Renault Trucks T 480',
+    vehiclePlate: 'TH-8102-BA',
+    rating: 4.8,
+    totalMissions: 215,
+    isOnline: true,
+    verificationStatus: 'approved',
+    documents: {
+      cni: { number: '1650198207765', expiryDate: '2031-10-05', photoUrl: 'https://placehold.co/320x200/0B2240/FFF?text=CNI+Ousmane+Sene', status: 'approved' },
+      permis: { number: 'SN-TH-2016-41920', expiryDate: '2030-03-19', photoUrl: 'https://placehold.co/320x200/0B2240/FFF?text=Permis+CE+25T', status: 'approved' },
+      carteGrise: { number: 'CG-TH-8102-20', expiryDate: '2029-05-14', photoUrl: 'https://placehold.co/320x200/0B2240/FFF?text=Carte+Grise+25T', status: 'approved' },
+    },
+    currentLocationName: 'Gare Routière Touba',
+    currentCoords: [14.8643, -15.8756],
+    registeredDate: '04 Mar 2026',
+    walletBalanceXOF: 450000,
+    prepaidCreditXOF: 50000,
+  },
+];
+
+export const INITIAL_CLIENTS: ManagedClient[] = [
+  {
+    id: 'cli-001',
+    fullName: 'Moustapha Fall',
+    phone: '+221 77 512 84 90',
+    role: 'sender',
+    city: 'Dakar',
+    totalOrdersCount: 14,
+    totalSpentXOF: 385000,
+    status: 'active',
+    createdAt: '12 Janv 2026',
+    lastOrderDate: 'Aujourd’hui à 10:15',
+  },
+  {
+    id: 'cli-002',
+    fullName: 'Fatou Kiné Diagne',
+    phone: '+221 78 234 56 78',
+    role: 'both',
+    city: 'Dakar',
+    totalOrdersCount: 12,
+    totalSpentXOF: 540000,
+    status: 'active',
+    createdAt: '18 Fév 2026',
+    lastOrderDate: 'Hier',
+  },
+  {
+    id: 'cli-003',
+    fullName: 'El Hadj Ndiaye (Grossiste)',
+    phone: '+221 77 520 88 14',
+    role: 'both',
+    city: 'Touba',
+    totalOrdersCount: 22,
+    totalSpentXOF: 1450000,
+    status: 'active',
+    createdAt: '03 Fév 2026',
+    lastOrderDate: 'Aujourd’hui à 09:40',
+  },
+  {
+    id: 'cli-004',
+    fullName: 'Babacar Diallo',
+    phone: '+221 77 111 22 33',
+    role: 'sender',
+    city: 'Thiès',
+    totalOrdersCount: 2,
+    totalSpentXOF: 75000,
+    status: 'suspended',
+    suspensionReason: 'Annulations répétées après arrivée chauffeur',
+    createdAt: '10 Mars 2026',
+    lastOrderDate: 'Il y a 10 jours',
+  },
+];
+
+export const INITIAL_ORDERS: LogisticsOrder[] = [
+  {
+    id: 'BG-9041',
+    clientId: 'cli-003',
+    clientName: 'El Hadj Ndiaye (Grossiste)',
+    clientPhone: '+221 77 520 88 14',
+    pickupLocation: 'Zone Industrielle Hann, Dakar',
+    deliveryLocation: 'Marché Okass, Touba',
+    pickupCoords: [14.6853, -17.4339],
+    deliveryCoords: [14.8643, -15.8756],
+    zoneCity: 'Touba',
+    vehicleCode: 'grand_camion',
+    cargoType: 'Palettes de riz & denrées (18T)',
+    distanceKm: 194,
+    status: 'in_transit',
+    assignedDriverId: 'drv-grand-06',
+    assignedDriverName: 'Ousmane Sène',
+    assignedDriverPlate: 'TH-8102-BA',
+    liveProgressPercent: 64,
+    pickupResponseMinutes: 9,
+    paymentMethod: 'wave',
+    paymentStatus: 'paid',
+    totalPriceXOF: 306000,
+    commissionRatePercent: 15,
+    platformCommissionXOF: 45900,
+    driverNetEarningsXOF: 260100,
+    createdAt: 'Aujourd’hui 08:15',
+    createdAtIso: new Date(Date.now() - 2 * 3600 * 1000).toISOString(),
+  },
+  {
+    id: 'BG-9042',
+    clientId: 'cli-001',
+    clientName: 'Moustapha Fall',
+    clientPhone: '+221 77 512 84 90',
+    pickupLocation: 'Marché Sandaga, Dakar',
+    deliveryLocation: 'Parcelles Assainies U15, Dakar',
+    pickupCoords: [14.6712, -17.4395],
+    deliveryCoords: [14.7565, -17.4285],
+    zoneCity: 'Dakar',
+    vehicleCode: 'pickup',
+    cargoType: 'Matériel de quincaillerie (650 kg)',
+    distanceKm: 14,
+    status: 'en_route_pickup',
+    assignedDriverId: 'drv-pickup-03',
+    assignedDriverName: 'Ibrahima Ndiaye',
+    assignedDriverPlate: 'DK-5410-EP',
+    liveProgressPercent: 25,
+    pickupResponseMinutes: 6,
+    paymentMethod: 'cash',
+    paymentStatus: 'pending',
+    totalPriceXOF: 9500,
+    commissionRatePercent: 15,
+    platformCommissionXOF: 1425,
+    driverNetEarningsXOF: 8075,
+    createdAt: 'Aujourd’hui 09:50',
+    createdAtIso: new Date(Date.now() - 25 * 60 * 1000).toISOString(),
+  },
+  {
+    id: 'BG-9043',
+    clientId: 'cli-002',
+    clientName: 'Fatou Kiné Diagne',
+    clientPhone: '+221 78 234 56 78',
+    pickupLocation: 'Pôle Industriel Diamniadio',
+    deliveryLocation: 'Thiès Centre',
+    pickupCoords: [14.7317, -17.1819],
+    deliveryCoords: [14.791, -16.9256],
+    zoneCity: 'Thiès',
+    vehicleCode: 'camion_plateau',
+    cargoType: 'Sacs de ciment 50kg (8T)',
+    distanceKm: 36,
+    status: 'searching_driver',
+    assignedDriverId: null,
+    assignedDriverName: null,
+    assignedDriverPlate: null,
+    liveProgressPercent: 5,
+    pickupResponseMinutes: 11,
+    paymentMethod: 'orange_money',
+    paymentStatus: 'paid',
+    totalPriceXOF: 46500,
+    commissionRatePercent: 15,
+    platformCommissionXOF: 6975,
+    driverNetEarningsXOF: 39525,
+    createdAt: 'Aujourd’hui 10:12',
+    createdAtIso: new Date(Date.now() - 8 * 60 * 1000).toISOString(),
+  },
+  {
+    id: 'BG-8910',
+    clientId: 'cli-002',
+    clientName: 'Fatou Kiné Diagne',
+    clientPhone: '+221 78 234 56 78',
+    pickupLocation: 'Dakar Plateau',
+    deliveryLocation: 'Almadies Ngor',
+    pickupCoords: [14.6738, -17.4385],
+    deliveryCoords: [14.7456, -17.5189],
+    zoneCity: 'Dakar',
+    vehicleCode: 'moto',
+    cargoType: 'Plis & colis express (4 kg)',
+    distanceKm: 15,
+    status: 'delivered',
+    assignedDriverId: 'drv-moto-01',
+    assignedDriverName: 'Modou Fall',
+    assignedDriverPlate: 'DK-8841-MT',
+    liveProgressPercent: 100,
+    pickupResponseMinutes: 4,
+    paymentMethod: 'wave',
+    paymentStatus: 'paid',
+    totalPriceXOF: 3500,
+    commissionRatePercent: 15,
+    platformCommissionXOF: 525,
+    driverNetEarningsXOF: 2975,
+    createdAt: 'Hier 16:20',
+    createdAtIso: new Date(Date.now() - 20 * 3600 * 1000).toISOString(),
+  },
+  {
+    id: 'BG-8892',
+    clientId: 'cli-001',
+    clientName: 'Moustapha Fall',
+    clientPhone: '+221 77 512 84 90',
+    pickupLocation: 'Kaolack Marché Central',
+    deliveryLocation: 'Dakar Port Bel-Air',
+    pickupCoords: [14.1388, -16.0726],
+    deliveryCoords: [14.6853, -17.4339],
+    zoneCity: 'Kaolack',
+    vehicleCode: 'camion_plateau',
+    cargoType: 'Sacs d’arachides décortiquées (9T)',
+    distanceKm: 189,
+    status: 'delivered',
+    assignedDriverId: 'drv-plateau-05',
+    assignedDriverName: 'Mamadou Lamine Diop',
+    assignedDriverPlate: 'DK-4921-AZ',
+    liveProgressPercent: 100,
+    pickupResponseMinutes: 8,
+    paymentMethod: 'cash',
+    paymentStatus: 'paid',
+    totalPriceXOF: 199500,
+    commissionRatePercent: 15,
+    platformCommissionXOF: 29925,
+    driverNetEarningsXOF: 169575,
+    createdAt: 'Hier 11:05',
+    createdAtIso: new Date(Date.now() - 26 * 3600 * 1000).toISOString(),
+  },
+];
+
+export const INITIAL_WAREHOUSES: WarehouseDepot[] = [
+  {
+    id: 'WH-201',
+    title: 'Entrepôt & Quais P2ID Diamniadio',
+    city: 'Diamniadio',
+    locationLabel: 'Parc Industriel P2ID, Rufisque · Dakar',
+    surfaceM2: 1850,
+    occupancyPercent: 72,
+    status: 'operational',
+    coords: [14.7317, -17.1819],
+    ownerName: 'Samba Diouf',
+    ownerPhone: '+221 77 634 18 90',
+  },
+  {
+    id: 'WH-202',
+    title: 'Dépôt Commercial Bel-Air',
+    city: 'Dakar',
+    locationLabel: 'Zone Industrielle Hann Bel-Air, Dakar',
+    surfaceM2: 640,
+    occupancyPercent: 85,
+    status: 'operational',
+    coords: [14.6853, -17.4339],
+    ownerName: 'Aïssatou Kane',
+    ownerPhone: '+221 77 540 22 11',
+  },
+  {
+    id: 'WH-204',
+    title: 'Hangar Agro-Logistique Kaolack',
+    city: 'Kaolack',
+    locationLabel: 'Port de Kaolack / Lyndiane',
+    surfaceM2: 950,
+    occupancyPercent: 48,
+    status: 'operational',
+    coords: [14.1388, -16.0726],
+    ownerName: 'Ibrahima Touré',
+    ownerPhone: '+221 77 312 77 04',
+  },
+];
+
+export const INITIAL_INCIDENTS: EmergencyIncident[] = [
+  {
+    id: 'INC-301',
+    orderId: 'BG-9041',
+    severity: 'high',
+    category: 'retard_critique',
+    reporterRole: 'Chauffeur',
+    reporterName: 'Ousmane Sène',
+    reporterPhone: '+221 77 620 44 91',
+    locationLabel: 'Péage Thiès · Autoroute Ila Touba',
+    description: 'Ralentissement important suite à un contrôle routier poids lourds (+25 min estimées).',
+    status: 'open',
+    createdAt: 'Il y a 12 min',
+  },
+];
+
+export const INITIAL_EXECUTIVE_ROLES: ExecutiveAccessProfile[] = [
+  {
+    id: 'exec-01',
+    fullName: 'Amadou Bamba Sy',
+    email: 'dg@bago.sn',
+    roleCode: 'directeur_general',
+    roleTitle: 'Directeur Général (DG)',
+    allowedSpaces: ['direction', 'administration', 'finances'],
+    permissions: {
+      canOverrideOrders: true,
+      canManageRoles: true,
+      canApproveFinancePolicies: true,
+      canExportAudit: true,
+    },
+    isActive: true,
+    lastLoginAt: 'Aujourd’hui 09:42',
+  },
+  {
+    id: 'exec-02',
+    fullName: 'Marième Diallo',
+    email: 'operations@bago.sn',
+    roleCode: 'directeur_operations',
+    roleTitle: 'Directrice des Opérations & Flotte',
+    allowedSpaces: ['direction', 'administration'],
+    permissions: {
+      canOverrideOrders: true,
+      canManageRoles: false,
+      canApproveFinancePolicies: false,
+      canExportAudit: true,
+    },
+    isActive: true,
+    lastLoginAt: 'Aujourd’hui 08:55',
+  },
+  {
+    id: 'exec-03',
+    fullName: 'Cheikh Omar Guèye',
+    email: 'daf@bago.sn',
+    roleCode: 'directeur_financier',
+    roleTitle: 'Directeur Administratif & Financier (DAF)',
+    allowedSpaces: ['direction', 'finances'],
+    permissions: {
+      canOverrideOrders: false,
+      canManageRoles: false,
+      canApproveFinancePolicies: true,
+      canExportAudit: true,
+    },
+    isActive: true,
+    lastLoginAt: 'Hier 18:10',
+  },
+];
+
+export const INITIAL_GROWTH_SERIES: GrowthSeriesPoint[] = [
+  { period: 'Lun', newDrivers: 6, newClients: 24, totalRides: 58, completedRides: 53 },
+  { period: 'Mar', newDrivers: 9, newClients: 31, totalRides: 72, completedRides: 67 },
+  { period: 'Mer', newDrivers: 7, newClients: 28, totalRides: 69, completedRides: 64 },
+  { period: 'Jeu', newDrivers: 11, newClients: 39, totalRides: 86, completedRides: 80 },
+  { period: 'Ven', newDrivers: 14, newClients: 45, totalRides: 102, completedRides: 96 },
+  { period: 'Sam', newDrivers: 10, newClients: 37, totalRides: 91, completedRides: 85 },
+  { period: 'Dim', newDrivers: 5, newClients: 22, totalRides: 49, completedRides: 46 },
+];
+
+export const INITIAL_FINANCE_TRANSACTIONS: FinancialTransaction[] = [
+  {
+    id: 'tx-101',
+    driverId: 'drv-plateau-05',
+    driverName: 'Mamadou Lamine Diop',
+    type: 'deposit',
+    amountXOF: 50000,
+    balanceBeforeXOF: 14925,
+    balanceAfterXOF: 64925,
+    channel: 'wave',
+    timestamp: 'Aujourd’hui 08:30',
+    referenceNumber: 'WAVE-SN-998241',
+  },
+  {
+    id: 'tx-102',
+    driverId: 'drv-plateau-05',
+    driverName: 'Mamadou Lamine Diop',
+    type: 'commission_deduction',
+    amountXOF: 29925,
+    balanceBeforeXOF: 64925,
+    balanceAfterXOF: 35000,
+    orderId: 'BG-8892',
+    channel: 'auto_deduction',
+    timestamp: 'Hier 11:05',
+    referenceNumber: 'COMM-BAGO-8892',
+  },
+  {
+    id: 'tx-103',
+    driverId: 'drv-grand-06',
+    driverName: 'Ousmane Sène',
+    type: 'commission_deduction',
+    amountXOF: 45900,
+    balanceBeforeXOF: 95900,
+    balanceAfterXOF: 50000,
+    orderId: 'BG-9041',
+    channel: 'auto_deduction',
+    timestamp: 'Aujourd’hui 08:16',
+    referenceNumber: 'COMM-BAGO-9041',
+  },
+];
+
+export const INITIAL_CASHOUT_REQUESTS: DriverCashoutRequest[] = [
+  {
+    id: 'CASH-401',
+    driverId: 'drv-plateau-05',
+    driverName: 'Mamadou Lamine Diop',
+    driverPlate: 'DK-4921-AZ',
+    amountXOF: 120000,
+    method: 'wave',
+    destinationPhone: '+221 77 492 10 38',
+    isPrimaryPhone: true,
+    status: 'pending',
+    requestedAt: 'Aujourd’hui 09:35',
+  },
+  {
+    id: 'CASH-402',
+    driverId: 'drv-pickup-03',
+    driverName: 'Ibrahima Ndiaye',
+    driverPlate: 'DK-5410-EP',
+    amountXOF: 65000,
+    method: 'orange_money',
+    destinationPhone: '+221 77 815 44 20',
+    isPrimaryPhone: true,
+    status: 'pending',
+    requestedAt: 'Aujourd’hui 10:02',
+  },
+];
+
+export const INITIAL_INVOICES: BillingInvoiceRecord[] = [
+  {
+    id: 'INV-2026-001',
+    invoiceNumber: 'FAC-BAGO-2026-0891',
+    orderId: 'BG-8910',
+    clientName: 'Fatou Kiné Diagne',
+    driverName: 'Modou Fall',
+    zoneCity: 'Dakar',
+    grossAmountXOF: 3500,
+    commissionRatePercent: 15,
+    bagoCommissionXOF: 525,
+    driverNetEarningsXOF: 2975,
+    paymentMethod: 'Wave',
+    status: 'settled',
+    issuedAt: 'Hier 16:25',
+  },
+  {
+    id: 'INV-2026-002',
+    invoiceNumber: 'FAC-BAGO-2026-0892',
+    orderId: 'BG-8892',
+    clientName: 'Moustapha Fall',
+    driverName: 'Mamadou Lamine Diop',
+    zoneCity: 'Kaolack',
+    grossAmountXOF: 199500,
+    commissionRatePercent: 15,
+    bagoCommissionXOF: 29925,
+    driverNetEarningsXOF: 169575,
+    paymentMethod: 'Espèces',
+    status: 'settled',
+    issuedAt: 'Hier 14:40',
+  },
+];
+
+export const INITIAL_AUDIT_LOGS: AuditDecisionLog[] = [
+  {
+    id: 'AUD-101',
+    timestamp: '08:16:12',
+    domain: 'administration',
+    actorName: 'Système Dispatch BAGO',
+    actorRole: 'Logistique',
+    actionType: 'order_reassigned',
+    summary: 'Course BG-9041 affectée à Ousmane Sène (Grand Camion 25T)',
+    details: 'Corridor Dakar Hann ➔ Touba Okass (194 km).',
+    targetId: 'BG-9041',
+  },
+  {
+    id: 'AUD-102',
+    timestamp: '09:35:04',
+    domain: 'finances',
+    actorName: 'Mamadou Lamine Diop',
+    actorRole: 'Chauffeur',
+    actionType: 'cashout_validated',
+    summary: 'Demande de retrait Wave de 120 000 FCFA enregistrée',
+    details: 'En attente de validation comptable par le pôle Finances.',
+    targetId: 'CASH-401',
+  },
+  {
+    id: 'AUD-103',
+    timestamp: '09:42:18',
+    domain: 'direction',
+    actorName: 'Amadou Bamba Sy',
+    actorRole: 'Directeur Général',
+    actionType: 'role_permission_updated',
+    summary: 'Vérification des habilitations trimestrielles de Direction',
+    details: 'Accès /direction, /administration et /finances audités et conformes.',
+    targetId: 'exec-01',
+  },
+];
+
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AuditDecisionLog,
+  BillingInvoiceRecord,
+  DocumentCheckStatus,
+  DriverCashoutRequest,
+  EmergencyIncident,
+  ExecutiveAccessProfile,
+  FinancialTransaction,
+  GrowthSeriesPoint,
+  LogisticsOrder,
+  ManagedClient,
+  ManagedDriver,
+  PricingRuleConfig,
+  RouteSpace,
+  VehicleCode,
+  WarehouseDepot,
+  ZoneVolumeMetric,
+} from '../types/management';
+import {
+  INITIAL_AUDIT_LOGS,
+  INITIAL_CASHOUT_REQUESTS,
+  INITIAL_CLIENTS,
+  INITIAL_DRIVERS,
+  INITIAL_EXECUTIVE_ROLES,
+  INITIAL_FINANCE_TRANSACTIONS,
+  INITIAL_GROWTH_SERIES,
+  INITIAL_INCIDENTS,
+  INITIAL_INVOICES,
+  INITIAL_ORDERS,
+  INITIAL_PRICING_CONFIG,
+  INITIAL_WAREHOUSES,
+} from '../data/managementSeed';
+import {
+  loadPersistedSlice,
+  saveAndBroadcastSlice,
+  subscribeRealtimeManagementSync,
+} from '../utils/ecosystemSync';
+
+interface ManagementEcosystemStore {
+  drivers: ManagedDriver[];
+  clients: ManagedClient[];
+  orders: LogisticsOrder[];
+  warehouses: WarehouseDepot[];
+  incidents: EmergencyIncident[];
+  executiveRoles: ExecutiveAccessProfile[];
+  growthSeries: GrowthSeriesPoint[];
+  auditLogs: AuditDecisionLog[];
+  pricingConfig: PricingRuleConfig;
+  transactions: FinancialTransaction[];
+  cashoutRequests: DriverCashoutRequest[];
+  invoices: BillingInvoiceRecord[];
+
+  // Actions strictement réservées à /administrateur & /administration
+  adminActions: {
+    reviewDriverDocument: (
+      driverId: string,
+      docType: 'cni' | 'permis' | 'carteGrise',
+      status: DocumentCheckStatus,
+      rejectionReason?: string
+    ) => void;
+    toggleDriverOnline: (driverId: string) => void;
+    reassignOrderDriver: (orderId: string, driverId: string) => void;
+    cancelOrderAdmin: (orderId: string, reason: string) => void;
+    advanceOrderStatus: (orderId: string, nextStatus: LogisticsOrder['status']) => void;
+    updateWarehouseStatus: (warehouseId: string, status: WarehouseDepot['status']) => void;
+    resolveEmergencyIncident: (incidentId: string, resolutionNote: string) => void;
+    toggleClientBlockStatus: (clientId: string, reason?: string) => void;
+  };
+
+  // Actions strictement réservées à /direction
+  directionActions: {
+    updateExecutiveRole: (
+      profileId: string,
+      updates: Pick<ExecutiveAccessProfile, 'allowedSpaces' | 'permissions' | 'isActive'>
+    ) => void;
+    logExecutiveDecision: (summary: string, details: string) => void;
+  };
+
+  // Actions strictement réservées à /finances
+  financeActions: {
+    updateCommissionRate: (newRatePercent: number) => void;
+    approveCashoutRequest: (cashoutId: string) => void;
+    rejectCashoutRequest: (cashoutId: string, reason: string) => void;
+    creditDriverPrepaid: (
+      driverId: string,
+      amountXOF: number,
+      channel: 'wave' | 'orange_money' | 'cash_agency'
+    ) => void;
+    generateOrderInvoice: (orderId: string) => void;
+  };
+}
+
+const ManagementContext = createContext<ManagementEcosystemStore | null>(null);
+
+function nowTimeStr(): string {
+  return new Date().toLocaleTimeString('fr-FR', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+}
+
+export const ManagementEcosystemProvider: React.FC<{ children: React.ReactNode }> = ({
+  children,
+}) => {
+  const remoteSyncFlagRef = useRef(false);
+
+  const [drivers, setDrivers] = useState<ManagedDriver[]>(() =>
+    loadPersistedSlice('drivers', INITIAL_DRIVERS)
+  );
+  const [clients, setClients] = useState<ManagedClient[]>(() =>
+    loadPersistedSlice('clients', INITIAL_CLIENTS)
+  );
+  const [orders, setOrders] = useState<LogisticsOrder[]>(() =>
+    loadPersistedSlice('orders', INITIAL_ORDERS)
+  );
+  const [warehouses, setWarehouses] = useState<WarehouseDepot[]>(() =>
+    loadPersistedSlice('warehouses', INITIAL_WAREHOUSES)
+  );
+  const [incidents, setIncidents] = useState<EmergencyIncident[]>(() =>
+    loadPersistedSlice('incidents', INITIAL_INCIDENTS)
+  );
+  const [executiveRoles, setExecutiveRoles] = useState<ExecutiveAccessProfile[]>(() =>
+    loadPersistedSlice('executiveRoles', INITIAL_EXECUTIVE_ROLES)
+  );
+  const [growthSeries] = useState<GrowthSeriesPoint[]>(INITIAL_GROWTH_SERIES);
+  const [auditLogs, setAuditLogs] = useState<AuditDecisionLog[]>(() =>
+    loadPersistedSlice('auditLogs', INITIAL_AUDIT_LOGS)
+  );
+  const [pricingConfig, setPricingConfig] = useState<PricingRuleConfig>(() =>
+    loadPersistedSlice('pricingConfig', INITIAL_PRICING_CONFIG)
+  );
+  const [transactions, setTransactions] = useState<FinancialTransaction[]>(() =>
+    loadPersistedSlice('transactions', INITIAL_FINANCE_TRANSACTIONS)
+  );
+  const [cashoutRequests, setCashoutRequests] = useState<DriverCashoutRequest[]>(() =>
+    loadPersistedSlice('cashoutRequests', INITIAL_CASHOUT_REQUESTS)
+  );
+  const [invoices, setInvoices] = useState<BillingInvoiceRecord[]>(() =>
+    loadPersistedSlice('invoices', INITIAL_INVOICES)
+  );
+
+  const appendAudit = (
+    domain: RouteSpace,
+    actorName: string,
+    actorRole: string,
+    actionType: AuditDecisionLog['actionType'],
+    summary: string,
+    details: string,
+    targetId?: string
+  ) => {
+    const entry: AuditDecisionLog = {
+      id: `AUD-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      timestamp: nowTimeStr(),
+      domain,
+      actorName,
+      actorRole,
+      actionType,
+      summary,
+      details,
+      targetId,
+    };
+    setAuditLogs((prev) => [entry, ...prev].slice(0, 120));
+  };
+
+  useEffect(() => {
+    if (!remoteSyncFlagRef.current) saveAndBroadcastSlice('drivers', drivers);
+  }, [drivers]);
+  useEffect(() => {
+    if (!remoteSyncFlagRef.current) saveAndBroadcastSlice('clients', clients);
+  }, [clients]);
+  useEffect(() => {
+    if (!remoteSyncFlagRef.current) saveAndBroadcastSlice('orders', orders);
+  }, [orders]);
+  useEffect(() => {
+    if (!remoteSyncFlagRef.current) saveAndBroadcastSlice('warehouses', warehouses);
+  }, [warehouses]);
+  useEffect(() => {
+    if (!remoteSyncFlagRef.current) saveAndBroadcastSlice('incidents', incidents);
+  }, [incidents]);
+  useEffect(() => {
+    if (!remoteSyncFlagRef.current) saveAndBroadcastSlice('executiveRoles', executiveRoles);
+  }, [executiveRoles]);
+  useEffect(() => {
+    if (!remoteSyncFlagRef.current) saveAndBroadcastSlice('auditLogs', auditLogs);
+  }, [auditLogs]);
+  useEffect(() => {
+    if (!remoteSyncFlagRef.current) saveAndBroadcastSlice('pricingConfig', pricingConfig);
+  }, [pricingConfig]);
+  useEffect(() => {
+    if (!remoteSyncFlagRef.current) saveAndBroadcastSlice('transactions', transactions);
+  }, [transactions]);
+  useEffect(() => {
+    if (!remoteSyncFlagRef.current) saveAndBroadcastSlice('cashoutRequests', cashoutRequests);
+  }, [cashoutRequests]);
+  useEffect(() => {
+    if (!remoteSyncFlagRef.current) saveAndBroadcastSlice('invoices', invoices);
+  }, [invoices]);
+
+  useEffect(() => {
+    return subscribeRealtimeManagementSync((key, value) => {
+      remoteSyncFlagRef.current = true;
+      try {
+        if (key === 'drivers' && Array.isArray(value)) setDrivers(value as ManagedDriver[]);
+        if (key === 'clients' && Array.isArray(value)) setClients(value as ManagedClient[]);
+        if (key === 'orders' && Array.isArray(value)) setOrders(value as LogisticsOrder[]);
+        if (key === 'incidents' && Array.isArray(value))
+          setIncidents(value as EmergencyIncident[]);
+        if (key === 'auditLogs' && Array.isArray(value))
+          setAuditLogs(value as AuditDecisionLog[]);
+        if (key === 'cashoutRequests' && Array.isArray(value))
+          setCashoutRequests(value as DriverCashoutRequest[]);
+        if (key === 'transactions' && Array.isArray(value))
+          setTransactions(value as FinancialTransaction[]);
+        if (key === 'invoices' && Array.isArray(value))
+          setInvoices(value as BillingInvoiceRecord[]);
+      } finally {
+        window.setTimeout(() => {
+          remoteSyncFlagRef.current = false;
+        }, 0);
+      }
+    });
+  }, []);
+
+  const adminActions: ManagementEcosystemStore['adminActions'] = {
+    reviewDriverDocument: (driverId, docType, status, rejectionReason) => {
+      setDrivers((prev) =>
+        prev.map((drv) => {
+          if (drv.id !== driverId) return drv;
+          const nextDocs = {
+            ...drv.documents,
+            [docType]: {
+              ...drv.documents[docType],
+              status,
+              rejectionReason: status === 'rejected' ? rejectionReason || 'Pièce illisible' : undefined,
+            },
+          };
+          const statuses = [nextDocs.cni.status, nextDocs.permis.status, nextDocs.carteGrise.status];
+          const verificationStatus: ManagedDriver['verificationStatus'] = statuses.includes(
+            'rejected'
+          )
+            ? 'rejected'
+            : statuses.every((s) => s === 'approved')
+            ? 'approved'
+            : 'pending';
+          return { ...drv, documents: nextDocs, verificationStatus };
+        })
+      );
+      appendAudit(
+        'administration',
+        'Administrateur Flotte',
+        'Administration',
+        'driver_doc_validation',
+        `Document ${docType.toUpperCase()} (${status}) pour chauffeur ${driverId}`,
+        rejectionReason || 'Contrôle documentaire effectué.',
+        driverId
+      );
+    },
+
+    toggleDriverOnline: (driverId) => {
+      setDrivers((prev) =>
+        prev.map((d) => (d.id === driverId ? { ...d, isOnline: !d.isOnline } : d))
+      );
+    },
+
+    reassignOrderDriver: (orderId, driverId) => {
+      const targetDriver = drivers.find((d) => d.id === driverId);
+      if (!targetDriver) return;
+      setOrders((prev) =>
+        prev.map((ord) =>
+          ord.id === orderId
+            ? {
+                ...ord,
+                assignedDriverId: targetDriver.id,
+                assignedDriverName: targetDriver.fullName,
+                assignedDriverPlate: targetDriver.vehiclePlate,
+                status: ord.status === 'searching_driver' ? 'driver_assigned' : ord.status,
+                liveProgressPercent: Math.max(ord.liveProgressPercent, 15),
+              }
+            : ord
+        )
+      );
+      appendAudit(
+        'administration',
+        'Régulateur Logistique',
+        'Administration',
+        'order_reassigned',
+        `Course ${orderId} affectée à ${targetDriver.fullName}`,
+        `Véhicule : ${targetDriver.vehicleDisplayLabel} (${targetDriver.vehiclePlate}).`,
+        orderId
+      );
+    },
+
+    cancelOrderAdmin: (orderId, reason) => {
+      setOrders((prev) =>
+        prev.map((ord) =>
+          ord.id === orderId
+            ? { ...ord, status: 'cancelled', cancellationReason: reason }
+            : ord
+        )
+      );
+      appendAudit(
+        'administration',
+        'Modérateur Logistique',
+        'Administration',
+        'order_cancelled',
+        `Course ${orderId} annulée par l'administration`,
+        `Motif : ${reason}`,
+        orderId
+      );
+    },
+
+    advanceOrderStatus: (orderId, nextStatus) => {
+      const progressMap: Record<LogisticsOrder['status'], number> = {
+        searching_driver: 5,
+        driver_assigned: 20,
+        en_route_pickup: 35,
+        loading: 50,
+        in_transit: 75,
+        unloading: 90,
+        driver_completed: 95,
+        delivered: 100,
+        cancelled: 0,
+      };
+      setOrders((prev) =>
+        prev.map((o) =>
+          o.id === orderId
+            ? { ...o, status: nextStatus, liveProgressPercent: progressMap[nextStatus] }
+            : o
+        )
+      );
+    },
+
+    updateWarehouseStatus: (warehouseId, status) => {
+      setWarehouses((prev) =>
+        prev.map((w) => (w.id === warehouseId ? { ...w, status } : w))
+      );
+    },
+
+    resolveEmergencyIncident: (incidentId, resolutionNote) => {
+      setIncidents((prev) =>
+        prev.map((inc) =>
+          inc.id === incidentId ? { ...inc, status: 'resolved', resolutionNote } : inc
+        )
+      );
+      appendAudit(
+        'administration',
+        'Cellule Urgence BAGO',
+        'Administration',
+        'emergency_resolved',
+        `Incident d'urgence ${incidentId} clôturé`,
+        resolutionNote,
+        incidentId
+      );
+    },
+
+    toggleClientBlockStatus: (clientId, reason) => {
+      setClients((prev) =>
+        prev.map((c) => {
+          if (c.id !== clientId) return c;
+          const nextStatus = c.status === 'active' ? 'suspended' : 'active';
+          return {
+            ...c,
+            status: nextStatus,
+            suspensionReason: nextStatus === 'suspended' ? reason || 'Blocage administratif' : undefined,
+          };
+        })
+      );
+      appendAudit(
+        'administration',
+        'Administrateur Comptes',
+        'Administration',
+        'client_status_changed',
+        `Statut compte client ${clientId} modifié`,
+        reason || 'Action de modération client.',
+        clientId
+      );
+    },
+  };
+
+  const directionActions: ManagementEcosystemStore['directionActions'] = {
+    updateExecutiveRole: (profileId, updates) => {
+      setExecutiveRoles((prev) =>
+        prev.map((role) => (role.id === profileId ? { ...role, ...updates } : role))
+      );
+      appendAudit(
+        'direction',
+        'Directeur Général',
+        'Direction',
+        'role_permission_updated',
+        `Autorisations mises à jour pour ${profileId}`,
+        `Espaces autorisés : ${updates.allowedSpaces.join(', ')}`,
+        profileId
+      );
+    },
+
+    logExecutiveDecision: (summary, details) => {
+      appendAudit(
+        'direction',
+        'Comité de Direction',
+        'Direction',
+        'role_permission_updated',
+        summary,
+        details
+      );
+    },
+  };
+
+  const financeActions: ManagementEcosystemStore['financeActions'] = {
+    updateCommissionRate: (newRatePercent) => {
+      const clamped = Math.min(25, Math.max(5, Math.round(newRatePercent)));
+      setPricingConfig((prev) => ({ ...prev, commissionRatePercent: clamped }));
+      appendAudit(
+        'finances',
+        'Directeur Financier',
+        'Finances',
+        'commission_rate_updated',
+        `Taux de commission BAGO ajusté à ${clamped}% (Gain chauffeur ${100 - clamped}%)`,
+        'Appliqué aux nouveaux devis et facturations.'
+      );
+    },
+
+    approveCashoutRequest: (cashoutId) => {
+      const req = cashoutRequests.find((c) => c.id === cashoutId);
+      if (!req || req.status !== 'pending') return;
+
+      const driver = drivers.find((d) => d.id === req.driverId);
+      const balanceBefore = driver?.walletBalanceXOF ?? req.amountXOF;
+      const balanceAfter = Math.max(0, balanceBefore - req.amountXOF);
+      const payoutRef = `${req.method === 'wave' ? 'WV' : 'OM'}-PAY-${Date.now().toString().slice(-6)}`;
+
+      setCashoutRequests((prev) =>
+        prev.map((c) =>
+          c.id === cashoutId
+            ? {
+                ...c,
+                status: 'completed',
+                completedAt: `Aujourd’hui ${nowTimeStr()}`,
+                payoutReference: payoutRef,
+              }
+            : c
+        )
+      );
+
+      setDrivers((prev) =>
+        prev.map((d) =>
+          d.id === req.driverId ? { ...d, walletBalanceXOF: balanceAfter } : d
+        )
+      );
+
+      const newTx: FinancialTransaction = {
+        id: `tx-${Date.now()}`,
+        driverId: req.driverId,
+        driverName: req.driverName,
+        type: 'cashout_payout',
+        amountXOF: req.amountXOF,
+        balanceBeforeXOF: balanceBefore,
+        balanceAfterXOF: balanceAfter,
+        channel: req.method,
+        timestamp: `Aujourd’hui ${nowTimeStr()}`,
+        referenceNumber: payoutRef,
+      };
+      setTransactions((prev) => [newTx, ...prev]);
+
+      appendAudit(
+        'finances',
+        'Trésorerie BAGO',
+        'Finances',
+        'cashout_validated',
+        `Versement ${req.method.toUpperCase()} validé : ${req.amountXOF.toLocaleString('fr-FR')} FCFA à ${req.driverName}`,
+        `Référence : ${payoutRef} vers ${req.destinationPhone}.`,
+        cashoutId
+      );
+    },
+
+    rejectCashoutRequest: (cashoutId, reason) => {
+      setCashoutRequests((prev) =>
+        prev.map((c) => (c.id === cashoutId ? { ...c, status: 'rejected' } : c))
+      );
+      appendAudit(
+        'finances',
+        'Contrôle Comptable',
+        'Finances',
+        'cashout_validated',
+        `Retrait ${cashoutId} refusé`,
+        reason,
+        cashoutId
+      );
+    },
+
+    creditDriverPrepaid: (driverId, amountXOF, channel) => {
+      const driver = drivers.find((d) => d.id === driverId);
+      if (!driver || amountXOF <= 0) return;
+      const before = driver.prepaidCreditXOF;
+      const after = before + amountXOF;
+      const ref = `${channel.toUpperCase()}-TOPUP-${Date.now().toString().slice(-5)}`;
+
+      setDrivers((prev) =>
+        prev.map((d) => (d.id === driverId ? { ...d, prepaidCreditXOF: after } : d))
+      );
+      setTransactions((prev) => [
+        {
+          id: `tx-${Date.now()}`,
+          driverId,
+          driverName: driver.fullName,
+          type: 'deposit',
+          amountXOF,
+          balanceBeforeXOF: before,
+          balanceAfterXOF: after,
+          channel,
+          timestamp: `Aujourd’hui ${nowTimeStr()}`,
+          referenceNumber: ref,
+        },
+        ...prev,
+      ]);
+    },
+
+    generateOrderInvoice: (orderId) => {
+      const order = orders.find((o) => o.id === orderId);
+      if (!order) return;
+      if (invoices.some((i) => i.orderId === orderId)) return;
+
+      const invoice: BillingInvoiceRecord = {
+        id: `INV-${Date.now()}`,
+        invoiceNumber: `FAC-BAGO-2026-${(1000 + invoices.length).toString()}`,
+        orderId: order.id,
+        clientName: order.clientName,
+        driverName: order.assignedDriverName || 'En attente',
+        zoneCity: order.zoneCity,
+        grossAmountXOF: order.totalPriceXOF,
+        commissionRatePercent: order.commissionRatePercent,
+        bagoCommissionXOF: order.platformCommissionXOF,
+        driverNetEarningsXOF: order.driverNetEarningsXOF,
+        paymentMethod: order.paymentMethod.toUpperCase(),
+        status: order.paymentStatus === 'paid' ? 'settled' : 'issued',
+        issuedAt: `Aujourd’hui ${nowTimeStr()}`,
+      };
+      setInvoices((prev) => [invoice, ...prev]);
+      appendAudit(
+        'finances',
+        'Facturation BAGO',
+        'Finances',
+        'invoice_generated',
+        `Facture ${invoice.invoiceNumber} générée pour ${order.id}`,
+        `Brut ${order.totalPriceXOF.toLocaleString('fr-FR')} FCFA • Commission ${order.platformCommissionXOF.toLocaleString('fr-FR')} FCFA.`,
+        invoice.id
+      );
+    },
+  };
+
+  const value: ManagementEcosystemStore = {
+    drivers,
+    clients,
+    orders,
+    warehouses,
+    incidents,
+    executiveRoles,
+    growthSeries,
+    auditLogs,
+    pricingConfig,
+    transactions,
+    cashoutRequests,
+    invoices,
+    adminActions,
+    directionActions,
+    financeActions,
+  };
+
+  return <ManagementContext.Provider value={value}>{children}</ManagementContext.Provider>;
+};
+
+// Hooks dédiés et cloisonnés par espace : chaque route n'importe que son hook métier
+
+export function useAdminLogistics() {
+  const ctx = useContext(ManagementContext);
+  if (!ctx) throw new Error('useAdminLogistics doit être utilisé dans ManagementEcosystemProvider');
+  return useMemo(
+    () => ({
+      drivers: ctx.drivers,
+      clients: ctx.clients,
+      orders: ctx.orders,
+      warehouses: ctx.warehouses,
+      incidents: ctx.incidents,
+      actions: ctx.adminActions,
+    }),
+    [ctx.drivers, ctx.clients, ctx.orders, ctx.warehouses, ctx.incidents, ctx.adminActions]
+  );
+}
+
+export function useDirectionExecutive() {
+  const ctx = useContext(ManagementContext);
+  if (!ctx) {
+    throw new Error('useDirectionExecutive doit être utilisé dans ManagementEcosystemProvider');
+  }
+  const zoneMetrics: ZoneVolumeMetric[] = useMemo(() => {
+    const map = new Map<string, LogisticsOrder[]>();
+    ctx.orders.forEach((o) => {
+      const list = map.get(o.zoneCity) || [];
+      list.push(o);
+      map.set(o.zoneCity, list);
+    });
+    return Array.from(map.entries()).map(([zone, list]) => {
+      const nonCancelled = list.filter((o) => o.status !== 'cancelled');
+      const assigned = nonCancelled.filter((o) => Boolean(o.assignedDriverId));
+      const delivered = list.filter((o) => o.status === 'delivered');
+      const avgPickup =
+        nonCancelled.length > 0
+          ? Math.round(
+              nonCancelled.reduce((acc, o) => acc + o.pickupResponseMinutes, 0) /
+                nonCancelled.length
+            )
+          : 0;
+      return {
+        zone,
+        totalOrders: list.length,
+        deliveredOrders: delivered.length,
+        acceptanceRatePercent:
+          nonCancelled.length > 0 ? Math.round((assigned.length / nonCancelled.length) * 100) : 0,
+        avgPickupMinutes: avgPickup,
+        grossRevenueXOF: nonCancelled.reduce((acc, o) => acc + o.totalPriceXOF, 0),
+      };
+    });
+  }, [ctx.orders]);
+
+  const vehicleBreakdown = useMemo(() => {
+    const counts: Record<VehicleCode, number> = {
+      moto: 0,
+      tricycle: 0,
+      pickup: 0,
+      camionnette: 0,
+      camion_plateau: 0,
+      grand_camion: 0,
+    };
+    ctx.orders.forEach((o) => {
+      counts[o.vehicleCode] = (counts[o.vehicleCode] || 0) + 1;
+    });
+    return counts;
+  }, [ctx.orders]);
+
+  return {
+    driversCount: ctx.drivers.length,
+    onlineDriversCount: ctx.drivers.filter((d) => d.isOnline).length,
+    clientsCount: ctx.clients.length,
+    orders: ctx.orders,
+    zoneMetrics,
+    vehicleBreakdown,
+    growthSeries: ctx.growthSeries,
+    executiveRoles: ctx.executiveRoles,
+    auditLogs: ctx.auditLogs,
+    actions: ctx.directionActions,
+  };
+}
+
+export function useFinanceAccounting() {
+  const ctx = useContext(ManagementContext);
+  if (!ctx) {
+    throw new Error('useFinanceAccounting doit être utilisé dans ManagementEcosystemProvider');
+  }
+  return useMemo(
+    () => ({
+      pricingConfig: ctx.pricingConfig,
+      drivers: ctx.drivers,
+      orders: ctx.orders,
+      transactions: ctx.transactions,
+      cashoutRequests: ctx.cashoutRequests,
+      invoices: ctx.invoices,
+      actions: ctx.financeActions,
+    }),
+    [
+      ctx.pricingConfig,
+      ctx.drivers,
+      ctx.orders,
+      ctx.transactions,
+      ctx.cashoutRequests,
+      ctx.invoices,
+      ctx.financeActions,
+    ]
+  );
+}
+
+import React, { useState } from 'react';
+import {
+  BrowserRouter,
+  NavLink,
+  Navigate,
+  Route,
+  Routes,
+  useLocation,
+} from 'react-router-dom';
+import {
+  BarChart3,
+  Coins,
+  ShieldAlert,
+  ShieldCheck,
+  Truck,
+} from 'lucide-react';
+import {
+  ManagementEcosystemProvider,
+  useDirectionExecutive,
+} from './context/ManagementEcosystemContext';
+import { RouteSpace } from './types/management';
+import { AdministrationPage } from './pages/AdministrationPage';
+import { DirectionPage } from './pages/DirectionPage';
+import { FinancesPage } from './pages/FinancesPage';
+
+const SPACE_META: Record<
+  RouteSpace,
+  { path: string; label: string; badge: string }
+> = {
+  administration: {
+    path: '/administration',
+    label: 'Administration & Logistique',
+    badge: 'Opérations Terrain',
+  },
+  direction: {
+    path: '/direction',
+    label: 'Direction & Pilotage',
+    badge: 'Exécutif KPI',
+  },
+  finances: {
+    path: '/finances',
+    label: 'Finances & Comptabilité',
+    badge: 'Trésorerie 15% / 85%',
+  },
+};
+
+const RoleRouteGuard: React.FC<{
+  requiredSpace: RouteSpace;
+  activeExecutiveId: string;
+  children: React.ReactNode;
+}> = ({ requiredSpace, activeExecutiveId, children }) => {
+  const { executiveRoles } = useDirectionExecutive();
+  const currentUser =
+    executiveRoles.find((r) => r.id === activeExecutiveId) || executiveRoles[0];
+
+  if (!currentUser || !currentUser.isActive) {
+    return (
+      <div className="max-w-xl mx-auto mt-16 bg-white border border-red-200 rounded-2xl p-8 text-center shadow-sm">
+        <ShieldAlert className="w-10 h-10 text-red-600 mx-auto mb-3" />
+        <h2 className="text-lg font-black text-slate-900">Compte désactivé</h2>
+        <p className="text-sm text-slate-600 mt-1">
+          Ce profil de gestion n’est plus actif. Contactez le Directeur Général.
+        </p>
+      </div>
+    );
+  }
+
+  if (!currentUser.allowedSpaces.includes(requiredSpace)) {
+    return (
+      <div className="max-w-xl mx-auto mt-16 bg-white border border-amber-200 rounded-2xl p-8 text-center shadow-sm">
+        <ShieldAlert className="w-10 h-10 text-amber-600 mx-auto mb-3" />
+        <h2 className="text-lg font-black text-slate-900">
+          Accès restreint à l’espace {SPACE_META[requiredSpace].label}
+        </h2>
+        <p className="text-sm text-slate-600 mt-2">
+          Le profil <strong>{currentUser.roleTitle}</strong> ne dispose pas de l’habilitation
+          pour cette route (<code>{SPACE_META[requiredSpace].path}</code>).
+        </p>
+      </div>
+    );
+  }
+
+  return <>{children}</>;
+};
+
+const UnifiedShell: React.FC = () => {
+  const location = useLocation();
+  const { executiveRoles } = useDirectionExecutive();
+  const [activeExecutiveId, setActiveExecutiveId] = useState<string>(
+    executiveRoles[0]?.id || 'exec-01'
+  );
+
+  const isAdminRoute =
+    location.pathname.startsWith('/administrateur') ||
+    location.pathname.startsWith('/administration');
+
+  return (
+    <div className="min-h-screen bg-[#F5F7FA] text-slate-900 flex flex-col font-sans">
+      <header className="sticky top-0 z-40 bg-[#0B2240] text-white border-b border-white/10 shadow-md">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-[#FF8C00] text-[#0B2240] font-black text-lg flex items-center justify-center shadow">
+              BG
+            </div>
+            <div>
+              <div className="font-black tracking-tight text-base flex items-center gap-2">
+                <span>BAGO Sénégal</span>
+                <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-white/10 text-[#FF8C00]">
+                  Portail Unifié
+                </span>
+              </div>
+              <p className="text-xs text-slate-300">
+                Administration • Direction Exécutive • Finances & Comptabilité
+              </p>
+            </div>
+          </div>
+
+          <nav className="flex flex-wrap items-center gap-2">
+            <NavLink
+              to="/administration"
+              className={() =>
+                `px-3.5 py-2 rounded-xl text-xs font-extrabold flex items-center gap-2 transition-colors ${
+                  isAdminRoute
+                    ? 'bg-[#FF8C00] text-[#0B2240]'
+                    : 'bg-white/10 text-white hover:bg-white/20'
+                }`
+              }
+            >
+              <Truck className="w-4 h-4" />
+              <span>Administration</span>
+            </NavLink>
+
+            <NavLink
+              to="/direction"
+              className={({ isActive }) =>
+                `px-3.5 py-2 rounded-xl text-xs font-extrabold flex items-center gap-2 transition-colors ${
+                  isActive
+                    ? 'bg-[#FF8C00] text-[#0B2240]'
+                    : 'bg-white/10 text-white hover:bg-white/20'
+                }`
+              }
+            >
+              <BarChart3 className="w-4 h-4" />
+              <span>Direction</span>
+            </NavLink>
+
+            <NavLink
+              to="/finances"
+              className={({ isActive }) =>
+                `px-3.5 py-2 rounded-xl text-xs font-extrabold flex items-center gap-2 transition-colors ${
+                  isActive
+                    ? 'bg-[#FF8C00] text-[#0B2240]'
+                    : 'bg-white/10 text-white hover:bg-white/20'
+                }`
+              }
+            >
+              <Coins className="w-4 h-4" />
+              <span>Finances</span>
+            </NavLink>
+          </nav>
+
+          <div className="flex items-center gap-2 bg-white/10 rounded-xl px-3 py-1.5">
+            <ShieldCheck className="w-4 h-4 text-[#FF8C00]" />
+            <select
+              value={activeExecutiveId}
+              onChange={(e) => setActiveExecutiveId(e.target.value)}
+              aria-label="Profil habilité actif"
+              className="bg-transparent text-xs font-bold text-white outline-none cursor-pointer"
+            >
+              {executiveRoles.map((role) => (
+                <option key={role.id} value={role.id} className="text-slate-900">
+                  {role.roleTitle} ({role.fullName})
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      </header>
+
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6">
+        <Routes>
+          <Route path="/" element={<Navigate to="/administration" replace />} />
+          <Route
+            path="/administrateur"
+            element={
+              <RoleRouteGuard
+                requiredSpace="administration"
+                activeExecutiveId={activeExecutiveId}
+              >
+                <AdministrationPage />
+              </RoleRouteGuard>
+            }
+          />
+          <Route
+            path="/administration"
+            element={
+              <RoleRouteGuard
+                requiredSpace="administration"
+                activeExecutiveId={activeExecutiveId}
+              >
+                <AdministrationPage />
+              </RoleRouteGuard>
+            }
+          />
+          <Route
+            path="/direction"
+            element={
+              <RoleRouteGuard
+                requiredSpace="direction"
+                activeExecutiveId={activeExecutiveId}
+              >
+                <DirectionPage />
+              </RoleRouteGuard>
+            }
+          />
+          <Route
+            path="/finances"
+            element={
+              <RoleRouteGuard
+                requiredSpace="finances"
+                activeExecutiveId={activeExecutiveId}
+              >
+                <FinancesPage />
+              </RoleRouteGuard>
+            }
+          />
+          <Route path="*" element={<Navigate to="/administration" replace />} />
+        </Routes>
+      </main>
+    </div>
+  );
+};
+
+export default function App() {
+  return (
+    <ManagementEcosystemProvider>
+      <BrowserRouter>
+        <UnifiedShell />
+      </BrowserRouter>
+    </ManagementEcosystemProvider>
+  );
+}
+
+import express from 'express';
+import http from 'http';
+import path from 'path';
+import { WebSocketServer, WebSocket } from 'ws';
+import { createServer as createViteServer } from 'vite';
+
+const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
+const APP_ROOT = process.cwd();
+
+const app = express();
+app.use(express.json({ limit: '5mb' }));
+
+// État temps réel partagé avec l'écosystème BAGO (Client & Bago Pro)
+let REALTIME_ACTIVE_ORDER: unknown = null;
+let REALTIME_ORDER_SEQ = 0;
+let REALTIME_LAST_EVENT: unknown = null;
+const wsClients = new Set<WebSocket>();
+
+function broadcastOrderSync(payload: Record<string, unknown>, exclude?: WebSocket) {
+  const data = JSON.stringify(payload);
+  wsClients.forEach((client) => {
+    if (client !== exclude && client.readyState === WebSocket.OPEN) {
+      try {
+        client.send(data);
+      } catch {
+        // socket fermé
+      }
+    }
+  });
+}
+
+// API cloisonnées par espace métier
+app.get('/api/health', (_req, res) => {
+  res.json({
+    ok: true,
+    spaces: ['/administrateur', '/administration', '/direction', '/finances'],
+  });
+});
+
+app.get('/api/realtime/order', (_req, res) => {
+  res.json({
+    success: true,
+    seq: REALTIME_ORDER_SEQ,
+    order: REALTIME_ACTIVE_ORDER,
+    event: REALTIME_LAST_EVENT,
+  });
+});
+
+app.post('/api/realtime/order', (req, res) => {
+  const { senderId, order, event } = req.body || {};
+  REALTIME_ORDER_SEQ += 1;
+  REALTIME_ACTIVE_ORDER = order ?? null;
+  REALTIME_LAST_EVENT = event ?? null;
+
+  broadcastOrderSync({
+    type: 'order:sync',
+    seq: REALTIME_ORDER_SEQ,
+    senderId,
+    order: REALTIME_ACTIVE_ORDER,
+    event: REALTIME_LAST_EVENT,
+  });
+
+  res.json({ success: true, seq: REALTIME_ORDER_SEQ });
+});
+
+async function startServer() {
+  const isProd = process.env.NODE_ENV === 'production';
+  const httpServer = http.createServer(app);
+
+  const wss = new WebSocketServer({ noServer: true });
+  httpServer.on('upgrade', (request, socket, head) => {
+    const reqUrl = request.url || '';
+    if (reqUrl === '/ws' || reqUrl.startsWith('/ws?')) {
+      wss.handleUpgrade(request, socket, head, (ws) => {
+        wss.emit('connection', ws, request);
+      });
+    }
+  });
+
+  wss.on('connection', (ws) => {
+    wsClients.add(ws);
+    ws.send(
+      JSON.stringify({
+        type: 'init',
+        seq: REALTIME_ORDER_SEQ,
+        order: REALTIME_ACTIVE_ORDER,
+        event: REALTIME_LAST_EVENT,
+      })
+    );
+    ws.on('message', (raw) => {
+      try {
+        const msg = JSON.parse(String(raw || '{}'));
+        if (msg.type === 'ping') {
+          ws.send(JSON.stringify({ type: 'pong' }));
+          return;
+        }
+        if (msg.type === 'order:mutate') {
+          REALTIME_ORDER_SEQ += 1;
+          REALTIME_ACTIVE_ORDER = msg.order ?? null;
+          REALTIME_LAST_EVENT = msg.event ?? null;
+          broadcastOrderSync(
+            {
+              type: 'order:sync',
+              seq: REALTIME_ORDER_SEQ,
+              senderId: msg.senderId,
+              order: REALTIME_ACTIVE_ORDER,
+              event: REALTIME_LAST_EVENT,
+            },
+            ws
+          );
+        }
+      } catch {
+        // Ignorer trames invalides
+      }
+    });
+    ws.on('close', () => wsClients.delete(ws));
+  });
+
+  if (!isProd) {
+    const vite = await createViteServer({
+      server: { middlewareMode: true, allowedHosts: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.resolve(APP_ROOT, 'dist');
+    app.use(express.static(distPath));
+    // Toutes les routes (/administrateur, /administration, /direction, /finances) servent la SPA
+    app.get(['/administrateur', '/administration', '/direction', '/finances', '*'], (_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
+    console.log(`[BAGO Portail Unifié] Actif sur http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer();
+
+import React, { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  Ban,
+  CheckCircle2,
+  Eye,
+  FileCheck2,
+  MapPin,
+  Phone,
+  Power,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  Truck,
+  Users,
+  Warehouse,
+  XCircle,
+} from 'lucide-react';
+import { useAdminLogistics } from '../context/ManagementEcosystemContext';
+import {
+  LogisticsOrder,
+  ManagedClient,
+  ManagedDriver,
+  VehicleCode,
+} from '../types/management';
+import { VEHICLE_CATALOG, VEHICLE_CATEGORIES_LIST, formatXOF } from '../utils/pricingEngine';
+
+type AdminTab = 'fleet_docs' | 'logistics_map' | 'clients_moderation';
+
+const STATUS_LABELS: Record<LogisticsOrder['status'], string> = {
+  searching_driver: 'Recherche chauffeur',
+  driver_assigned: 'Chauffeur assigné',
+  en_route_pickup: 'En route enlèvement',
+  loading: 'Chargement',
+  in_transit: 'En transit',
+  unloading: 'Déchargement',
+  driver_completed: 'Arrivé destination',
+  delivered: 'Livrée',
+  cancelled: 'Annulée',
+};
+
+const SENEGAL_MAP_BOUNDS = {
+  minLat: 13.8,
+  maxLat: 15.2,
+  minLng: -17.65,
+  maxLng: -15.65,
+};
+
+function projectCoordsToPercent([lat, lng]: [number, number]): { x: number; y: number } {
+  const x =
+    ((lng - SENEGAL_MAP_BOUNDS.minLng) /
+      (SENEGAL_MAP_BOUNDS.maxLng - SENEGAL_MAP_BOUNDS.minLng)) *
+    100;
+  const y =
+    100 -
+    ((lat - SENEGAL_MAP_BOUNDS.minLat) /
+      (SENEGAL_MAP_BOUNDS.maxLat - SENEGAL_MAP_BOUNDS.minLat)) *
+      100;
+  return {
+    x: Math.max(6, Math.min(94, x)),
+    y: Math.max(8, Math.min(92, y)),
+  };
+}
+
+export const AdministrationPage: React.FC = () => {
+  const { drivers, clients, orders, warehouses, incidents, actions } = useAdminLogistics();
+  const [activeTab, setActiveTab] = useState<AdminTab>('fleet_docs');
+
+  // Filtres Flotte & Documents
+  const [vehicleFilter, setVehicleFilter] = useState<'all' | VehicleCode>('all');
+  const [onlineFilter, setOnlineFilter] = useState<'all' | 'online' | 'offline'>('all');
+  const [selectedDriverId, setSelectedDriverId] = useState<string>(drivers[0]?.id || '');
+  const [rejectNote, setRejectNote] = useState<string>('');
+
+  // Logistique & Modération
+  const [selectedOrderId, setSelectedOrderId] = useState<string>(orders[0]?.id || '');
+  const [reassignDriverId, setReassignDriverId] = useState<string>('');
+  const [cancelReason, setCancelReason] = useState<string>('Indisponibilité véhicule / demande client');
+  const [emergencyNote, setEmergencyNote] = useState<string>('');
+
+  // Clients
+  const [clientSearch, setClientSearch] = useState<string>('');
+  const [selectedClientId, setSelectedClientId] = useState<string>(clients[0]?.id || '');
+  const [blockReason, setBlockReason] = useState<string>('Non-respect des conditions de transport');
+
+  const filteredDrivers = useMemo(() => {
+    return drivers.filter((d) => {
+      if (vehicleFilter !== 'all' && d.vehicleCode !== vehicleFilter) return false;
+      if (onlineFilter === 'online' && !d.isOnline) return false;
+      if (onlineFilter === 'offline' && d.isOnline) return false;
+      return true;
+    });
+  }, [drivers, vehicleFilter, onlineFilter]);
+
+  const selectedDriver: ManagedDriver | undefined =
+    drivers.find((d) => d.id === selectedDriverId) || filteredDrivers[0] || drivers[0];
+
+  const activeOrders = useMemo(
+    () => orders.filter((o) => o.status !== 'delivered' && o.status !== 'cancelled'),
+    [orders]
+  );
+
+  const selectedOrder =
+    orders.find((o) => o.id === selectedOrderId) || activeOrders[0] || orders[0];
+
+  const compatibleDrivers = useMemo(() => {
+    if (!selectedOrder) return [];
+    return drivers.filter(
+      (d) =>
+        d.verificationStatus === 'approved' &&
+        d.vehicleCode === selectedOrder.vehicleCode
+    );
+  }, [drivers, selectedOrder]);
+
+  const filteredClients = useMemo(() => {
+    const q = clientSearch.trim().toLowerCase();
+    if (!q) return clients;
+    return clients.filter(
+      (c) =>
+        c.fullName.toLowerCase().includes(q) ||
+        c.phone.toLowerCase().includes(q) ||
+        c.city.toLowerCase().includes(q)
+    );
+  }, [clients, clientSearch]);
+
+  const selectedClient: ManagedClient | undefined =
+    clients.find((c) => c.id === selectedClientId) || filteredClients[0];
+
+  const selectedClientOrders = useMemo(() => {
+    if (!selectedClient) return [];
+    return orders.filter(
+      (o) =>
+        o.clientId === selectedClient.id ||
+        o.clientName.toLowerCase() === selectedClient.fullName.toLowerCase()
+    );
+  }, [orders, selectedClient]);
+
+  const openIncidentsCount = incidents.filter((i) => i.status !== 'resolved').length;
+
+  return (
+    <div className="space-y-6">
+      {/* En-tête de l'espace Administration & Logistique */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <span className="text-[11px] font-black uppercase tracking-wider px-2.5 py-1 rounded-md bg-[#0B2240] text-[#FF8C00]">
+            Espace Administration & Logistique
+          </span>
+          <h1 className="text-xl font-black text-slate-900 mt-2">
+            Flottes, Modération Logistique & Comptes Clients
+          </h1>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Routes <code>/administrateur</code> & <code>/administration</code> • Pilotage opérationnel temps réel
+          </p>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setActiveTab('fleet_docs')}
+            className={`px-4 py-2 rounded-xl text-xs font-extrabold flex items-center gap-2 cursor-pointer transition-colors ${
+              activeTab === 'fleet_docs'
+                ? 'bg-[#0B2240] text-white'
+                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+            }`}
+          >
+            <FileCheck2 className="w-4 h-4 text-[#FF8C00]" />
+            <span>Chauffeurs & Flottes ({drivers.length})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('logistics_map')}
+            className={`px-4 py-2 rounded-xl text-xs font-extrabold flex items-center gap-2 cursor-pointer transition-colors ${
+              activeTab === 'logistics_map'
+                ? 'bg-[#0B2240] text-white'
+                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+            }`}
+          >
+            <MapPin className="w-4 h-4 text-[#FF8C00]" />
+            <span>Suivi Logistique ({activeOrders.length})</span>
+            {openIncidentsCount > 0 && (
+              <span className="px-1.5 py-0.5 rounded-full bg-red-500 text-white text-[10px]">
+                {openIncidentsCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('clients_moderation')}
+            className={`px-4 py-2 rounded-xl text-xs font-extrabold flex items-center gap-2 cursor-pointer transition-colors ${
+              activeTab === 'clients_moderation'
+                ? 'bg-[#0B2240] text-white'
+                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+            }`}
+          >
+            <Users className="w-4 h-4 text-[#FF8C00]" />
+            <span>Clients & Utilisateurs ({clients.length})</span>
+          </button>
+        </div>
+      </div>
+
+      {/* ===================================================================== */}
+      {/* ONGLET 1 : GESTION DES CHAUFFEURS, 6 VÉHICULES & VALIDATION DOCUMENTS */}
+      {/* ===================================================================== */}
+      {activeTab === 'fleet_docs' && (
+        <div className="space-y-5">
+          {/* Barre des 6 catégories de véhicules exactes (pickup = Petit Fourgon) */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2.5">
+            <button
+              type="button"
+              onClick={() => setVehicleFilter('all')}
+              className={`p-3 rounded-xl border text-left cursor-pointer transition-all ${
+                vehicleFilter === 'all'
+                  ? 'bg-[#0B2240] text-white border-[#0B2240]'
+                  : 'bg-white text-slate-800 border-slate-200 hover:border-slate-300'
+              }`}
+            >
+              <div className="text-[11px] font-bold opacity-75">Toutes catégories</div>
+              <div className="text-lg font-black mt-0.5">{drivers.length}</div>
+            </button>
+
+            {VEHICLE_CATEGORIES_LIST.map((cat) => {
+              const count = drivers.filter((d) => d.vehicleCode === cat.code).length;
+              const isSelected = vehicleFilter === cat.code;
+              return (
+                <button
+                  key={cat.code}
+                  type="button"
+                  onClick={() => setVehicleFilter(cat.code)}
+                  className={`p-3 rounded-xl border text-left cursor-pointer transition-all ${
+                    isSelected
+                      ? 'bg-[#0B2240] text-white border-[#0B2240]'
+                      : 'bg-white text-slate-800 border-slate-200 hover:border-[#FF8C00]'
+                  }`}
+                >
+                  <div className="text-[11px] font-extrabold truncate">
+                    {cat.displayName}
+                  </div>
+                  <div className="text-[10px] opacity-70 font-mono">{cat.code}</div>
+                  <div className="text-base font-black mt-1 text-[#FF8C00]">{count}</div>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            {/* Liste des chauffeurs */}
+            <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-black text-slate-900">
+                  Flotte Transporteurs
+                </h2>
+                <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg text-[11px] font-bold">
+                  {(['all', 'online', 'offline'] as const).map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setOnlineFilter(st)}
+                      className={`px-2 py-1 rounded-md cursor-pointer ${
+                        onlineFilter === st
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600'
+                      }`}
+                    >
+                      {st === 'all' ? 'Tous' : st === 'online' ? 'En ligne' : 'Hors ligne'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2.5 max-h-[540px] overflow-y-auto pr-1">
+                {filteredDrivers.map((drv) => (
+                  <div
+                    key={drv.id}
+                    onClick={() => setSelectedDriverId(drv.id)}
+                    className={`p-3 rounded-xl border cursor-pointer transition-all ${
+                      selectedDriver?.id === drv.id
+                        ? 'border-[#FF8C00] bg-amber-50/40'
+                        : 'border-slate-200 hover:border-slate-300 bg-white'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <img
+                          src={drv.photoUrl}
+                          alt={drv.fullName}
+                          className="w-11 h-11 rounded-full object-cover border border-slate-200"
+                        />
+                        <div className="min-w-0">
+                          <div className="font-black text-sm text-slate-900 truncate">
+                            {drv.fullName}
+                          </div>
+                          <div className="text-xs font-bold text-[#0B2240]">
+                            {VEHICLE_CATALOG[drv.vehicleCode].displayName} •{' '}
+                            <span className="font-mono text-slate-600">{drv.vehiclePlate}</span>
+                          </div>
+                          <div className="text-[11px] text-slate-500 truncate">
+                            {drv.currentLocationName}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-col items-end gap-1 shrink-0">
+                        <span
+                          className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
+                            drv.isOnline
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-slate-200 text-slate-700'
+                          }`}
+                        >
+                          {drv.isOnline ? 'En ligne' : 'Hors ligne'}
+                        </span>
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                            drv.verificationStatus === 'approved'
+                              ? 'bg-blue-100 text-blue-800'
+                              : drv.verificationStatus === 'rejected'
+                              ? 'bg-red-100 text-red-800'
+                              : 'bg-amber-100 text-amber-800'
+                          }`}
+                        >
+                          {drv.verificationStatus === 'approved'
+                            ? 'Dossier validé'
+                            : drv.verificationStatus === 'rejected'
+                            ? 'Dossier refusé'
+                            : 'À valider'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Panneau de validation CNI, Permis, Carte grise & Statut en ligne */}
+            <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
+              {selectedDriver ? (
+                <div className="space-y-5">
+                  <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-4">
+                    <div>
+                      <h3 className="text-lg font-black text-slate-900">
+                        {selectedDriver.fullName}
+                      </h3>
+                      <p className="text-xs text-slate-500">
+                        {selectedDriver.companyName || 'Transporteur indépendant'} •{' '}
+                        {selectedDriver.phone} • Véhicule :{' '}
+                        <strong>{VEHICLE_CATALOG[selectedDriver.vehicleCode].displayName}</strong> (
+                        {selectedDriver.vehicleModel})
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => actions.toggleDriverOnline(selectedDriver.id)}
+                      className={`px-3.5 py-2 rounded-xl text-xs font-black flex items-center gap-2 cursor-pointer ${
+                        selectedDriver.isOnline
+                          ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                          : 'bg-slate-800 text-white hover:bg-slate-900'
+                      }`}
+                    >
+                      <Power className="w-4 h-4" />
+                      <span>
+                        {selectedDriver.isOnline ? 'Passer Hors ligne' : 'Passer En ligne'}
+                      </span>
+                    </button>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-600 mb-1">
+                      Motif en cas de rejet d’une pièce (optionnel)
+                    </label>
+                    <input
+                      type="text"
+                      value={rejectNote}
+                      onChange={(e) => setRejectNote(e.target.value)}
+                      placeholder="Ex: Photo floue ou document expiré"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    {(
+                      [
+                        { key: 'cni', title: 'CNI Nationale' },
+                        { key: 'permis', title: 'Permis de conduire' },
+                        { key: 'carteGrise', title: 'Carte Grise véhicule' },
+                      ] as const
+                    ).map(({ key, title }) => {
+                      const doc = selectedDriver.documents[key];
+                      return (
+                        <div
+                          key={key}
+                          className="rounded-xl border border-slate-200 p-3 flex flex-col justify-between bg-slate-50/70"
+                        >
+                          <div>
+                            <div className="flex items-center justify-between gap-2 mb-2">
+                              <span className="text-xs font-black text-slate-900">{title}</span>
+                              <span
+                                className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
+                                  doc.status === 'approved'
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : doc.status === 'rejected'
+                                    ? 'bg-red-100 text-red-800'
+                                    : 'bg-amber-100 text-amber-800'
+                                }`}
+                              >
+                                {doc.status === 'approved'
+                                  ? 'Validé'
+                                  : doc.status === 'rejected'
+                                  ? 'Rejeté'
+                                  : 'En attente'}
+                              </span>
+                            </div>
+
+                            <img
+                              src={doc.photoUrl}
+                              alt={title}
+                              className="w-full h-24 object-cover rounded-lg border border-slate-200 mb-2"
+                            />
+                            <div className="text-[11px] font-mono text-slate-700">
+                              N° {doc.number}
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              Expire : {doc.expiryDate}
+                            </div>
+                            {doc.rejectionReason && (
+                              <div className="text-[11px] text-red-600 font-semibold mt-1">
+                                Motif : {doc.rejectionReason}
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2 mt-3">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                actions.reviewDriverDocument(selectedDriver.id, key, 'approved')
+                              }
+                              className="py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>Valider</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                actions.reviewDriverDocument(
+                                  selectedDriver.id,
+                                  key,
+                                  'rejected',
+                                  rejectNote || 'Pièce non conforme'
+                                )
+                              }
+                              className="py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer"
+                            >
+                              <XCircle className="w-3.5 h-3.5" />
+                              <span>Rejeter</span>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : (
+                <p className="text-sm text-slate-500">Aucun chauffeur sélectionné.</p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* ONGLET 2 : CARTE EN DIRECT, AFFECTATIONS, DÉPÔTS, ANNULATIONS, URGENCE*/}
+      {/* ===================================================================== */}
+      {activeTab === 'logistics_map' && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            {/* Carte Radar Logistique Sénégal en direct */}
+            <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-black text-slate-900 flex items-center gap-2">
+                  <MapPin className="w-4 h-4 text-[#FF8C00]" />
+                  <span>Carte Logistique Temps Réel (Courses, Chauffeurs & Dépôts)</span>
+                </h2>
+                <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-1 rounded-md">
+                  {drivers.filter((d) => d.isOnline).length} véhicules en ligne
+                </span>
+              </div>
+
+              <div className="relative h-80 w-full rounded-xl overflow-hidden bg-gradient-to-br from-[#0B2240] via-[#133158] to-[#0A1D36] border border-slate-800">
+                {/* Grille radar géographique */}
+                <div
+                  className="absolute inset-0 opacity-20"
+                  style={{
+                    backgroundImage:
+                      'linear-gradient(to right, #94a3b8 1px, transparent 1px), linear-gradient(to bottom, #94a3b8 1px, transparent 1px)',
+                    backgroundSize: '36px 36px',
+                  }}
+                />
+
+                {/* Tracés corridors actifs */}
+                <svg className="absolute inset-0 w-full h-full pointer-events-none">
+                  {activeOrders.map((ord) => {
+                    const p1 = projectCoordsToPercent(ord.pickupCoords);
+                    const p2 = projectCoordsToPercent(ord.deliveryCoords);
+                    return (
+                      <line
+                        key={ord.id}
+                        x1={`${p1.x}%`}
+                        y1={`${p1.y}%`}
+                        x2={`${p2.x}%`}
+                        y2={`${p2.y}%`}
+                        stroke={ord.id === selectedOrder?.id ? '#FF8C00' : '#38BDF8'}
+                        strokeWidth={ord.id === selectedOrder?.id ? 3 : 1.5}
+                        strokeDasharray="6 4"
+                      />
+                    );
+                  })}
+                </svg>
+
+                {/* Dépôts & Hangars */}
+                {warehouses.map((wh) => {
+                  const pos = projectCoordsToPercent(wh.coords);
+                  return (
+                    <div
+                      key={wh.id}
+                      style={{ left: `${pos.x}%`, top: `${pos.y}%` }}
+                      title={`${wh.title} (${wh.occupancyPercent}% occupé)`}
+                      className="absolute -translate-x-1/2 -translate-y-1/2 px-2 py-0.5 rounded bg-indigo-600/90 text-white text-[10px] font-bold border border-white/40 shadow"
+                    >
+                      🏭 {wh.city}
+                    </div>
+                  );
+                })}
+
+                {/* Chauffeurs en ligne */}
+                {drivers
+                  .filter((d) => d.isOnline)
+                  .map((drv) => {
+                    const pos = projectCoordsToPercent(drv.currentCoords);
+                    return (
+                      <div
+                        key={drv.id}
+                        style={{ left: `${pos.x}%`, top: `${pos.y}%` }}
+                        title={`${drv.fullName} · ${VEHICLE_CATALOG[drv.vehicleCode].displayName}`}
+                        className="absolute -translate-x-1/2 -translate-y-1/2 px-2 py-0.5 rounded-full bg-emerald-500 text-[#0B2240] text-[10px] font-black border-2 border-white shadow"
+                      >
+                        🚚 {drv.fullName.split(' ')[0]}
+                      </div>
+                    );
+                  })}
+
+                {/* Points enlèvement courses actives */}
+                {activeOrders.map((ord) => {
+                  const pos = projectCoordsToPercent(ord.pickupCoords);
+                  return (
+                    <button
+                      key={ord.id}
+                      type="button"
+                      onClick={() => setSelectedOrderId(ord.id)}
+                      style={{ left: `${pos.x}%`, top: `${pos.y}%` }}
+                      className={`absolute -translate-x-1/2 -translate-y-1/2 px-2 py-1 rounded-lg text-[10px] font-black border shadow-lg cursor-pointer ${
+                        selectedOrder?.id === ord.id
+                          ? 'bg-[#FF8C00] text-[#0B2240] border-white scale-110 z-20'
+                          : 'bg-white text-slate-900 border-slate-300 z-10'
+                      }`}
+                    >
+                      📦 {ord.id} ({ord.zoneCity})
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Suivi des livraisons en tableau */}
+              <div className="space-y-2">
+                {orders.map((ord) => (
+                  <div
+                    key={ord.id}
+                    onClick={() => setSelectedOrderId(ord.id)}
+                    className={`p-3 rounded-xl border flex flex-wrap items-center justify-between gap-2 cursor-pointer ${
+                      selectedOrder?.id === ord.id
+                        ? 'border-[#FF8C00] bg-amber-50/40'
+                        : 'border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    <div>
+                      <div className="text-xs font-black text-slate-900">
+                        {ord.id} • {ord.cargoType} ({VEHICLE_CATALOG[ord.vehicleCode].displayName})
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        {ord.pickupLocation} ➔ {ord.deliveryLocation} ({ord.distanceKm} km)
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] font-bold text-slate-700">
+                        {ord.assignedDriverName || 'Non assigné'}
+                      </span>
+                      <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-[#0B2240] text-white">
+                        {STATUS_LABELS[ord.status]}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Console Affectation, Statut, Annulation & Urgences */}
+            <div className="lg:col-span-5 space-y-5">
+              {selectedOrder && (
+                <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-black text-slate-900">
+                      Modération Course {selectedOrder.id}
+                    </h3>
+                    <span className="text-xs font-black text-[#FF8C00]">
+                      {formatXOF(selectedOrder.totalPriceXOF)}
+                    </span>
+                  </div>
+
+                  {/* Réaffectation manuelle */}
+                  <div className="space-y-2 border-t border-slate-100 pt-3">
+                    <label className="block text-xs font-bold text-slate-700">
+                      Affecter / Réaffecter un chauffeur ({VEHICLE_CATALOG[selectedOrder.vehicleCode].displayName})
+                    </label>
+                    <div className="flex gap-2">
+                      <select
+                        value={reassignDriverId}
+                        onChange={(e) => setReassignDriverId(e.target.value)}
+                        className="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"
+                      >
+                        <option value="">Choisir un chauffeur validé...</option>
+                        {compatibleDrivers.map((d) => (
+                          <option key={d.id} value={d.id}>
+                            {d.fullName} ({d.vehiclePlate}) {d.isOnline ? '• En ligne' : '• Hors ligne'}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={!reassignDriverId}
+                        onClick={() => {
+                          if (reassignDriverId) {
+                            actions.reassignOrderDriver(selectedOrder.id, reassignDriverId);
+                          }
+                        }}
+                        className="px-3 py-2 rounded-xl bg-[#0B2240] disabled:opacity-40 text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        <span>Affecter</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Avancement étape logistique */}
+                  <div className="space-y-2 border-t border-slate-100 pt-3">
+                    <div className="text-xs font-bold text-slate-700">
+                      Mise à jour statut logistique
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {(
+                        [
+                          'en_route_pickup',
+                          'loading',
+                          'in_transit',
+                          'unloading',
+                          'delivered',
+                        ] as const
+                      ).map((st) => (
+                        <button
+                          key={st}
+                          type="button"
+                          onClick={() => actions.advanceOrderStatus(selectedOrder.id, st)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                            selectedOrder.status === st
+                              ? 'bg-[#FF8C00] text-[#0B2240]'
+                              : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                          }`}
+                        >
+                          {STATUS_LABELS[st]}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Annulation administrative */}
+                  {selectedOrder.status !== 'cancelled' && selectedOrder.status !== 'delivered' && (
+                    <div className="space-y-2 border-t border-slate-100 pt-3">
+                      <label className="block text-xs font-bold text-red-700">
+                        Annulation administrative
+                      </label>
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          value={cancelReason}
+                          onChange={(e) => setCancelReason(e.target.value)}
+                          className="flex-1 px-3 py-1.5 rounded-xl border border-red-200 text-xs"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            actions.cancelOrderAdmin(selectedOrder.id, cancelReason)
+                          }
+                          className="px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold cursor-pointer"
+                        >
+                          Annuler
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Suivi des Dépôts & Hangars */}
+              <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-3">
+                <h3 className="text-sm font-black text-slate-900 flex items-center gap-2">
+                  <Warehouse className="w-4 h-4 text-indigo-600" />
+                  <span>Suivi des Dépôts & Hangars</span>
+                </h3>
+                <div className="space-y-2">
+                  {warehouses.map((wh) => (
+                    <div
+                      key={wh.id}
+                      className="p-2.5 rounded-xl border border-slate-200 flex items-center justify-between gap-2"
+                    >
+                      <div>
+                        <div className="text-xs font-black text-slate-900">{wh.title}</div>
+                        <div className="text-[11px] text-slate-500">
+                          {wh.surfaceM2} m² • Occupation {wh.occupancyPercent}%
+                        </div>
+                      </div>
+                      <select
+                        value={wh.status}
+                        onChange={(e) =>
+                          actions.updateWarehouseStatus(
+                            wh.id,
+                            e.target.value as typeof wh.status
+                          )
+                        }
+                        className="px-2 py-1 rounded-lg border border-slate-200 text-[11px] font-bold bg-slate-50"
+                      >
+                        <option value="operational">Opérationnel</option>
+                        <option value="full">Complet</option>
+                        <option value="maintenance">Maintenance</option>
+                      </select>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Support d'urgence */}
+              <div className="bg-white rounded-2xl border border-red-200 p-4 shadow-xs space-y-3">
+                <h3 className="text-sm font-black text-red-700 flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4" />
+                  <span>Support d’Urgence Terrain</span>
+                </h3>
+                {incidents.map((inc) => (
+                  <div
+                    key={inc.id}
+                    className="p-3 rounded-xl bg-red-50/60 border border-red-100 space-y-2"
+                  >
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-black text-red-900">
+                        {inc.id} • Course {inc.orderId}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                          inc.status === 'resolved'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-red-600 text-white'
+                        }`}
+                      >
+                        {inc.status === 'resolved' ? 'Résolu' : 'Urgence active'}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-700">{inc.description}</p>
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <a
+                        href={`tel:${inc.reporterPhone.replace(/\s+/g, '')}`}
+                        className="inline-flex items-center gap-1 font-bold text-[#0B2240] underline"
+                      >
+                        <Phone className="w-3 h-3" />
+                        <span>Appeler {inc.reporterName}</span>
+                      </a>
+                      {inc.status !== 'resolved' && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            actions.resolveEmergencyIncident(
+                              inc.id,
+                              emergencyNote || 'Assistance téléphonique & client informé'
+                            )
+                          }
+                          className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-bold cursor-pointer"
+                        >
+                          Clôturer urgence
+                        </button>
+                      )}
+                    </div>
+                    {inc.status !== 'resolved' && (
+                      <input
+                        type="text"
+                        value={emergencyNote}
+                        onChange={(e) => setEmergencyNote(e.target.value)}
+                        placeholder="Note de résolution..."
+                        className="w-full px-2.5 py-1 rounded-lg border border-red-200 text-xs bg-white"
+                      />
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* ONGLET 3 : COMPTES CLIENTS, HISTORIQUE COMMANDES & BLOCAGE/DÉBLOCAGE  */}
+      {/* ===================================================================== */}
+      {activeTab === 'clients_moderation' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-6 bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-3">
+            <div className="relative">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+              <input
+                type="text"
+                value={clientSearch}
+                onChange={(e) => setClientSearch(e.target.value)}
+                placeholder="Rechercher un client par nom, téléphone ou ville..."
+                className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-xs"
+              />
+            </div>
+
+            <div className="space-y-2.5">
+              {filteredClients.map((cli) => (
+                <div
+                  key={cli.id}
+                  onClick={() => setSelectedClientId(cli.id)}
+                  className={`p-3 rounded-xl border cursor-pointer flex items-center justify-between gap-2 ${
+                    selectedClient?.id === cli.id
+                      ? 'border-[#FF8C00] bg-amber-50/40'
+                      : 'border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  <div>
+                    <div className="text-sm font-black text-slate-900">{cli.fullName}</div>
+                    <div className="text-xs text-slate-500">
+                      {cli.phone} • {cli.city} • {cli.totalOrdersCount} commandes
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
+                        cli.status === 'active'
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-red-100 text-red-800'
+                      }`}
+                    >
+                      {cli.status === 'active' ? 'Actif' : 'Bloqué'}
+                    </span>
+                    <Eye className="w-4 h-4 text-slate-400" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="lg:col-span-6 bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
+            {selectedClient ? (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                  <div>
+                    <h3 className="text-lg font-black text-slate-900">
+                      {selectedClient.fullName}
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      Inscrit le {selectedClient.createdAt} • Dépenses cumulées :{' '}
+                      <strong>{formatXOF(selectedClient.totalSpentXOF)}</strong>
+                    </p>
+                    {selectedClient.suspensionReason && (
+                      <p className="text-xs text-red-600 font-bold mt-1">
+                        Motif du blocage : {selectedClient.suspensionReason}
+                      </p>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      actions.toggleClientBlockStatus(selectedClient.id, blockReason)
+                    }
+                    className={`px-3.5 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 cursor-pointer ${
+                      selectedClient.status === 'active'
+                        ? 'bg-red-600 hover:bg-red-700 text-white'
+                        : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                    }`}
+                  >
+                    {selectedClient.status === 'active' ? (
+                      <>
+                        <Ban className="w-4 h-4" />
+                        <span>Bloquer le compte</span>
+                      </>
+                    ) : (
+                      <>
+                        <ShieldCheck className="w-4 h-4" />
+                        <span>Débloquer le compte</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {selectedClient.status === 'active' && (
+                  <div>
+                    <label className="block text-xs font-bold text-slate-600 mb-1">
+                      Motif de suspension (si blocage)
+                    </label>
+                    <input
+                      type="text"
+                      value={blockReason}
+                      onChange={(e) => setBlockReason(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                    />
+                  </div>
+                )}
+
+                <div>
+                  <h4 className="text-xs font-black uppercase text-slate-500 mb-2">
+                    Historique des commandes ({selectedClientOrders.length})
+                  </h4>
+                  <div className="space-y-2">
+                    {selectedClientOrders.length > 0 ? (
+                      selectedClientOrders.map((ord) => (
+                        <div
+                          key={ord.id}
+                          className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2"
+                        >
+                          <div>
+                            <div className="text-xs font-black text-slate-900">
+                              {ord.id} • {ord.cargoType}
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              {ord.pickupLocation} ➔ {ord.deliveryLocation} • {ord.createdAt}
+                            </div>
+                          </div>
+                          <div className="text-right">
+                            <div className="text-xs font-black text-[#0B2240]">
+                              {formatXOF(ord.totalPriceXOF)}
+                            </div>
+                            <div className="text-[10px] font-bold text-slate-500">
+                              {STATUS_LABELS[ord.status]}
+                            </div>
+                          </div>
+                        </div>
+                      ))
+                    ) : (
+                      <p className="text-xs text-slate-500">
+                        Aucune commande récente enregistrée pour ce compte.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </>
+            ) : (
+              <p className="text-sm text-slate-500">Sélectionnez un compte client.</p>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+import React, { useMemo, useState } from 'react';
+import {
+  Activity,
+  BarChart3,
+  Clock,
+  Lock,
+  Map,
+  Shield,
+  TrendingUp,
+  UserCheck,
+} from 'lucide-react';
+import { useDirectionExecutive } from '../context/ManagementEcosystemContext';
+import { RouteSpace } from '../types/management';
+import { VEHICLE_CATEGORIES_LIST, formatXOF } from '../utils/pricingEngine';
+
+type DirectionTab = 'strategic_kpis' | 'growth_network' | 'roles_audit';
+
+export const DirectionPage: React.FC = () => {
+  const {
+    driversCount,
+    onlineDriversCount,
+    clientsCount,
+    orders,
+    zoneMetrics,
+    vehicleBreakdown,
+    growthSeries,
+    executiveRoles,
+    auditLogs,
+    actions,
+  } = useDirectionExecutive();
+
+  const [activeTab, setActiveTab] = useState<DirectionTab>('strategic_kpis');
+  const [auditFilter, setAuditFilter] = useState<'all' | RouteSpace>('all');
+
+  const kpis = useMemo(() => {
+    const activeNonCancelled = orders.filter((o) => o.status !== 'cancelled');
+    const assigned = activeNonCancelled.filter((o) => Boolean(o.assignedDriverId));
+    const acceptanceRate =
+      activeNonCancelled.length > 0
+        ? Math.round((assigned.length / activeNonCancelled.length) * 100)
+        : 0;
+    const avgPickupMin =
+      activeNonCancelled.length > 0
+        ? Math.round(
+            activeNonCancelled.reduce((s, o) => s + o.pickupResponseMinutes, 0) /
+              activeNonCancelled.length
+          )
+        : 0;
+    const totalVolumeXOF = activeNonCancelled.reduce((s, o) => s + o.totalPriceXOF, 0);
+    return {
+      totalRides: orders.length,
+      acceptanceRate,
+      avgPickupMin,
+      totalVolumeXOF,
+    };
+  }, [orders]);
+
+  const maxWeeklyRides = useMemo(
+    () => Math.max(1, ...growthSeries.map((g) => g.totalRides)),
+    [growthSeries]
+  );
+
+  const filteredAudits = useMemo(() => {
+    if (auditFilter === 'all') return auditLogs;
+    return auditLogs.filter((a) => a.domain === auditFilter);
+  }, [auditLogs, auditFilter]);
+
+  const toggleAllowedSpace = (profileId: string, space: RouteSpace) => {
+    const target = executiveRoles.find((r) => r.id === profileId);
+    if (!target) return;
+    const exists = target.allowedSpaces.includes(space);
+    const nextSpaces = exists
+      ? target.allowedSpaces.filter((s) => s !== space)
+      : [...target.allowedSpaces, space];
+    actions.updateExecutiveRole(profileId, {
+      allowedSpaces: nextSpaces,
+      permissions: target.permissions,
+      isActive: target.isActive,
+    });
+  };
+
+  const togglePermission = (
+    profileId: string,
+    permKey: keyof (typeof executiveRoles)[number]['permissions']
+  ) => {
+    const target = executiveRoles.find((r) => r.id === profileId);
+    if (!target) return;
+    actions.updateExecutiveRole(profileId, {
+      allowedSpaces: target.allowedSpaces,
+      permissions: {
+        ...target.permissions,
+        [permKey]: !target.permissions[permKey],
+      },
+      isActive: target.isActive,
+    });
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* En-tête Direction & Pilotage Exécutif */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <span className="text-[11px] font-black uppercase tracking-wider px-2.5 py-1 rounded-md bg-[#0B2240] text-[#FF8C00]">
+            Espace Direction & Pilotage Exécutif
+          </span>
+          <h1 className="text-xl font-black text-slate-900 mt-2">
+            Performance Stratégique, Croissance Réseau & Gouvernance
+          </h1>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Route <code>/direction</code> • Supervision consolidée sans mélange opérationnel
+          </p>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setActiveTab('strategic_kpis')}
+            className={`px-4 py-2 rounded-xl text-xs font-extrabold flex items-center gap-2 cursor-pointer ${
+              activeTab === 'strategic_kpis'
+                ? 'bg-[#0B2240] text-white'
+                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+            }`}
+          >
+            <BarChart3 className="w-4 h-4 text-[#FF8C00]" />
+            <span>Tableaux de bord KPI</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('growth_network')}
+            className={`px-4 py-2 rounded-xl text-xs font-extrabold flex items-center gap-2 cursor-pointer ${
+              activeTab === 'growth_network'
+                ? 'bg-[#0B2240] text-white'
+                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+            }`}
+          >
+            <TrendingUp className="w-4 h-4 text-[#FF8C00]" />
+            <span>Réseau & Croissance</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('roles_audit')}
+            className={`px-4 py-2 rounded-xl text-xs font-extrabold flex items-center gap-2 cursor-pointer ${
+              activeTab === 'roles_audit'
+                ? 'bg-[#0B2240] text-white'
+                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+            }`}
+          >
+            <Shield className="w-4 h-4 text-[#FF8C00]" />
+            <span>Rôles & Audit ({auditLogs.length})</span>
+          </button>
+        </div>
+      </div>
+
+      {/* ===================================================================== */}
+      {/* ONGLET 1 : KPIs STRATÉGIQUES & VOLUME PAR ZONE / VILLE                */}
+      {/* ===================================================================== */}
+      {activeTab === 'strategic_kpis' && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
+              <div className="flex items-center justify-between text-xs font-bold text-slate-500">
+                <span>Volume total de courses</span>
+                <Activity className="w-4 h-4 text-[#FF8C00]" />
+              </div>
+              <div className="text-2xl font-black text-slate-900 mt-2">{kpis.totalRides}</div>
+              <div className="text-[11px] text-emerald-700 font-bold mt-1">
+                Flux brut : {formatXOF(kpis.totalVolumeXOF)}
+              </div>
+            </div>
+
+            <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
+              <div className="flex items-center justify-between text-xs font-bold text-slate-500">
+                <span>Taux d’acceptation flotte</span>
+                <UserCheck className="w-4 h-4 text-emerald-600" />
+              </div>
+              <div className="text-2xl font-black text-emerald-700 mt-2">
+                {kpis.acceptanceRate}%
+              </div>
+              <div className="text-[11px] text-slate-500 mt-1">
+                Objectif national : ≥ 85%
+              </div>
+            </div>
+
+            <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
+              <div className="flex items-center justify-between text-xs font-bold text-slate-500">
+                <span>Temps moyen de prise en charge</span>
+                <Clock className="w-4 h-4 text-sky-600" />
+              </div>
+              <div className="text-2xl font-black text-[#0B2240] mt-2">
+                {kpis.avgPickupMin} min
+              </div>
+              <div className="text-[11px] text-slate-500 mt-1">
+                Entre création et acceptation
+              </div>
+            </div>
+
+            <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
+              <div className="flex items-center justify-between text-xs font-bold text-slate-500">
+                <span>Capacité active réseau</span>
+                <Map className="w-4 h-4 text-indigo-600" />
+              </div>
+              <div className="text-2xl font-black text-slate-900 mt-2">
+                {onlineDriversCount} / {driversCount}
+              </div>
+              <div className="text-[11px] text-slate-500 mt-1">
+                {clientsCount} comptes clients inscrits
+              </div>
+            </div>
+          </div>
+
+          {/* Volume par zone / ville */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
+            <h2 className="text-sm font-black text-slate-900 mb-4">
+              Performance & Volume de Courses par Zone / Ville
+            </h2>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 text-slate-500 uppercase text-[11px]">
+                    <th className="py-2.5 pr-4">Zone / Ville</th>
+                    <th className="py-2.5 pr-4">Total Courses</th>
+                    <th className="py-2.5 pr-4">Livrées</th>
+                    <th className="py-2.5 pr-4">Taux d’acceptation</th>
+                    <th className="py-2.5 pr-4">Prise en charge moy.</th>
+                    <th className="py-2.5 text-right">Volume Brut</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {zoneMetrics.map((z) => (
+                    <tr key={z.zone} className="hover:bg-slate-50">
+                      <td className="py-3 pr-4 font-black text-slate-900">{z.zone}</td>
+                      <td className="py-3 pr-4 font-bold">{z.totalOrders}</td>
+                      <td className="py-3 pr-4 text-emerald-700 font-bold">
+                        {z.deliveredOrders}
+                      </td>
+                      <td className="py-3 pr-4">
+                        <div className="flex items-center gap-2">
+                          <div className="w-24 h-2 bg-slate-100 rounded-full overflow-hidden">
+                            <div
+                              className="h-full bg-[#FF8C00]"
+                              style={{ width: `${z.acceptanceRatePercent}%` }}
+                            />
+                          </div>
+                          <span className="font-bold">{z.acceptanceRatePercent}%</span>
+                        </div>
+                      </td>
+                      <td className="py-3 pr-4 font-semibold">{z.avgPickupMinutes} min</td>
+                      <td className="py-3 text-right font-black text-[#0B2240]">
+                        {formatXOF(z.grossRevenueXOF)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* ONGLET 2 : SUPERVISION RÉSEAU, ACQUISITION & VOLUMÉTRIE GLOBALE       */}
+      {/* ===================================================================== */}
+      {activeTab === 'growth_network' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-black text-slate-900">
+                Graphique d’Activité & Croissance Hebdomadaire
+              </h2>
+              <span className="text-[11px] font-bold text-slate-500">
+                Courses lancées vs Livrées
+              </span>
+            </div>
+
+            <div className="grid grid-cols-7 gap-3 items-end h-56 pt-4 border-b border-slate-100 pb-2">
+              {growthSeries.map((pt) => {
+                const totalH = Math.round((pt.totalRides / maxWeeklyRides) * 100);
+                const doneH = Math.round((pt.completedRides / maxWeeklyRides) * 100);
+                return (
+                  <div key={pt.period} className="flex flex-col items-center h-full justify-end">
+                    <div className="text-[10px] font-black text-slate-700 mb-1">
+                      {pt.totalRides}
+                    </div>
+                    <div className="w-full max-w-[34px] flex items-end gap-1 h-40">
+                      <div
+                        className="flex-1 rounded-t-md bg-[#0B2240]"
+                        style={{ height: `${totalH}%` }}
+                        title={`${pt.totalRides} courses`}
+                      />
+                      <div
+                        className="flex-1 rounded-t-md bg-[#FF8C00]"
+                        style={{ height: `${doneH}%` }}
+                        title={`${pt.completedRides} livrées`}
+                      />
+                    </div>
+                    <div className="text-[11px] font-bold text-slate-600 mt-1.5">
+                      {pt.period}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="grid grid-cols-3 gap-3 pt-1">
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                <div className="text-[11px] text-slate-500 font-bold">
+                  Nouveaux chauffeurs (7j)
+                </div>
+                <div className="text-xl font-black text-[#0B2240] mt-1">
+                  +{growthSeries.reduce((s, p) => s + p.newDrivers, 0)}
+                </div>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                <div className="text-[11px] text-slate-500 font-bold">
+                  Nouveaux clients (7j)
+                </div>
+                <div className="text-xl font-black text-emerald-700 mt-1">
+                  +{growthSeries.reduce((s, p) => s + p.newClients, 0)}
+                </div>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                <div className="text-[11px] text-slate-500 font-bold">
+                  Taux de complétion (7j)
+                </div>
+                <div className="text-xl font-black text-[#FF8C00] mt-1">
+                  {Math.round(
+                    (growthSeries.reduce((s, p) => s + p.completedRides, 0) /
+                      Math.max(
+                        1,
+                        growthSeries.reduce((s, p) => s + p.totalRides, 0)
+                      )) *
+                      100
+                  )}
+                  %
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Volumétrie globale par catégorie de véhicule */}
+          <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
+            <h2 className="text-sm font-black text-slate-900">
+              Volumétrie par Catégorie de Véhicule
+            </h2>
+            <div className="space-y-3">
+              {VEHICLE_CATEGORIES_LIST.map((cat) => {
+                const count = vehicleBreakdown[cat.code] || 0;
+                const pct =
+                  orders.length > 0 ? Math.round((count / orders.length) * 100) : 0;
+                return (
+                  <div key={cat.code} className="space-y-1">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-extrabold text-slate-800">
+                        {cat.displayName}{' '}
+                        <span className="text-[10px] font-mono text-slate-400">
+                          ({cat.code})
+                        </span>
+                      </span>
+                      <span className="font-black text-[#0B2240]">
+                        {count} courses ({pct}%)
+                      </span>
+                    </div>
+                    <div className="w-full h-2.5 rounded-full bg-slate-100 overflow-hidden">
+                      <div
+                        className="h-full bg-[#FF8C00] rounded-full"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* ONGLET 3 : RÔLES, AUTORISATIONS DE DIRECTION & JOURNAL D'AUDIT        */}
+      {/* ===================================================================== */}
+      {activeTab === 'roles_audit' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          {/* Matrice des rôles & autorisations */}
+          <div className="lg:col-span-6 bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
+            <h2 className="text-sm font-black text-slate-900 flex items-center gap-2">
+              <Lock className="w-4 h-4 text-[#FF8C00]" />
+              <span>Rôles & Habilitations d’Accès par Route</span>
+            </h2>
+
+            <div className="space-y-3">
+              {executiveRoles.map((role) => (
+                <div
+                  key={role.id}
+                  className="p-3.5 rounded-xl border border-slate-200 space-y-3 bg-slate-50/50"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <div className="text-sm font-black text-slate-900">
+                        {role.fullName}
+                      </div>
+                      <div className="text-xs font-bold text-[#0B2240]">
+                        {role.roleTitle} • {role.email}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        actions.updateExecutiveRole(role.id, {
+                          allowedSpaces: role.allowedSpaces,
+                          permissions: role.permissions,
+                          isActive: !role.isActive,
+                        })
+                      }
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-black cursor-pointer ${
+                        role.isActive
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-red-100 text-red-800'
+                      }`}
+                    >
+                      {role.isActive ? 'Actif' : 'Désactivé'}
+                    </button>
+                  </div>
+
+                  <div>
+                    <div className="text-[11px] font-bold text-slate-500 mb-1.5">
+                      Routes autorisées :
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {(['administration', 'direction', 'finances'] as const).map((sp) => {
+                        const enabled = role.allowedSpaces.includes(sp);
+                        return (
+                          <button
+                            key={sp}
+                            type="button"
+                            onClick={() => toggleAllowedSpace(role.id, sp)}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                              enabled
+                                ? 'bg-[#0B2240] text-white border-[#0B2240]'
+                                : 'bg-white text-slate-500 border-slate-200'
+                            }`}
+                          >
+                            /{sp}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                    {(
+                      [
+                        ['canOverrideOrders', 'Supervision courses'],
+                        ['canManageRoles', 'Gestion des rôles'],
+                        ['canApproveFinancePolicies', 'Politique financière'],
+                        ['canExportAudit', 'Export journaux audit'],
+                      ] as const
+                    ).map(([permKey, label]) => (
+                      <label
+                        key={permKey}
+                        className="flex items-center gap-1.5 cursor-pointer text-slate-700 font-semibold"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={role.permissions[permKey]}
+                          onChange={() => togglePermission(role.id, permKey)}
+                        />
+                        <span>{label}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Journal d'audit des décisions */}
+          <div className="lg:col-span-6 bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-black text-slate-900">
+                Journal d’Audit des Décisions
+              </h2>
+              <div className="flex gap-1 bg-slate-100 p-1 rounded-lg text-[11px] font-bold">
+                {(['all', 'administration', 'direction', 'finances'] as const).map((dom) => (
+                  <button
+                    key={dom}
+                    type="button"
+                    onClick={() => setAuditFilter(dom)}
+                    className={`px-2 py-1 rounded-md cursor-pointer ${
+                      auditFilter === dom ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                    }`}
+                  >
+                    {dom === 'all' ? 'Tous' : dom}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-2.5 max-h-[540px] overflow-y-auto pr-1">
+              {filteredAudits.map((log) => (
+                <div
+                  key={log.id}
+                  className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 space-y-1"
+                >
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-black uppercase px-2 py-0.5 rounded bg-[#0B2240] text-[#FF8C00]">
+                      {log.domain}
+                    </span>
+                    <span className="font-mono text-slate-500">{log.timestamp}</span>
+                  </div>
+                  <div className="text-xs font-black text-slate-900">{log.summary}</div>
+                  <div className="text-[11px] text-slate-600">{log.details}</div>
+                  <div className="text-[10px] font-bold text-slate-500">
+                    Par {log.actorName} ({log.actorRole})
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+import React, { useMemo, useState } from 'react';
+import {
+  Calculator,
+  CheckCircle2,
+  Coins,
+  Download,
+  FileSpreadsheet,
+  PlusCircle,
+  Receipt,
+  Wallet,
+  XCircle,
+} from 'lucide-react';
+import { useFinanceAccounting } from '../context/ManagementEcosystemContext';
+import { VehicleCode } from '../types/management';
+import {
+  VEHICLE_CATEGORIES_LIST,
+  calculateCoursePricing,
+  formatXOF,
+} from '../utils/pricingEngine';
+
+type FinanceTab = 'pricing_commissions' | 'wallets_cashouts' | 'reports_billing';
+
+export const FinancesPage: React.FC = () => {
+  const {
+    pricingConfig,
+    drivers,
+    orders,
+    transactions,
+    cashoutRequests,
+    invoices,
+    actions,
+  } = useFinanceAccounting();
+
+  const [activeTab, setActiveTab] = useState<FinanceTab>('pricing_commissions');
+
+  // Simulateur & Paramètre commission
+  const [simVehicle, setSimVehicle] = useState<VehicleCode>('pickup');
+  const [simDistanceKm, setSimDistanceKm] = useState<number>(25);
+  const [simPorters, setSimPorters] = useState<number>(1);
+  const [simIncludeToll, setSimIncludeToll] = useState<boolean>(true);
+  const [commissionDraft, setCommissionDraft] = useState<number>(
+    pricingConfig.commissionRatePercent
+  );
+
+  // Recharge crédit prépayé chauffeur
+  const [topupDriverId, setTopupDriverId] = useState<string>(drivers[0]?.id || '');
+  const [topupAmount, setTopupAmount] = useState<number>(25000);
+  const [topupChannel, setTopupChannel] = useState<'wave' | 'orange_money' | 'cash_agency'>(
+    'wave'
+  );
+
+  const simResult = useMemo(
+    () =>
+      calculateCoursePricing({
+        vehicleCode: simVehicle,
+        distanceKm: simDistanceKm,
+        commissionRatePercent: pricingConfig.commissionRatePercent,
+        portersCount: simPorters,
+        includeToll: simIncludeToll,
+      }),
+    [simVehicle, simDistanceKm, simPorters, simIncludeToll, pricingConfig.commissionRatePercent]
+  );
+
+  const financialSummary = useMemo(() => {
+    const billableOrders = orders.filter((o) => o.status !== 'cancelled');
+    const grossRevenueXOF = billableOrders.reduce((s, o) => s + o.totalPriceXOF, 0);
+    const totalCommissionsXOF = billableOrders.reduce(
+      (s, o) => s + o.platformCommissionXOF,
+      0
+    );
+    const totalDriverNetXOF = billableOrders.reduce(
+      (s, o) => s + o.driverNetEarningsXOF,
+      0
+    );
+    const paidOutCashoutsXOF = cashoutRequests
+      .filter((c) => c.status === 'completed')
+      .reduce((s, c) => s + c.amountXOF, 0);
+    return {
+      grossRevenueXOF,
+      totalCommissionsXOF,
+      totalDriverNetXOF,
+      paidOutCashoutsXOF,
+    };
+  }, [orders, cashoutRequests]);
+
+  const exportInvoicesCsv = () => {
+    const header = [
+      'Numero Facture',
+      'Course',
+      'Client',
+      'Chauffeur',
+      'Ville',
+      'Brut FCFA',
+      'Commission %',
+      'Commission BAGO FCFA',
+      'Net Chauffeur FCFA',
+      'Statut',
+    ].join(';');
+    const rows = invoices.map((inv) =>
+      [
+        inv.invoiceNumber,
+        inv.orderId,
+        inv.clientName,
+        inv.driverName,
+        inv.zoneCity,
+        inv.grossAmountXOF,
+        inv.commissionRatePercent,
+        inv.bagoCommissionXOF,
+        inv.driverNetEarningsXOF,
+        inv.status,
+      ].join(';')
+    );
+    const csv = [header, ...rows].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `bago-facturation-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* En-tête Finances & Comptabilité */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <span className="text-[11px] font-black uppercase tracking-wider px-2.5 py-1 rounded-md bg-[#0B2240] text-[#FF8C00]">
+            Espace Finances & Comptabilité
+          </span>
+          <h1 className="text-xl font-black text-slate-900 mt-2">
+            Tarification, Portefeuilles Wave/OM & Rapports Financiers
+          </h1>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Route <code>/finances</code> • Répartition officielle : Commission BAGO{' '}
+            <strong>{pricingConfig.commissionRatePercent}%</strong> / Gain net chauffeur{' '}
+            <strong>{100 - pricingConfig.commissionRatePercent}%</strong>
+          </p>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setActiveTab('pricing_commissions')}
+            className={`px-4 py-2 rounded-xl text-xs font-extrabold flex items-center gap-2 cursor-pointer ${
+              activeTab === 'pricing_commissions'
+                ? 'bg-[#0B2240] text-white'
+                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+            }`}
+          >
+            <Calculator className="w-4 h-4 text-[#FF8C00]" />
+            <span>Tarifs & Commissions</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('wallets_cashouts')}
+            className={`px-4 py-2 rounded-xl text-xs font-extrabold flex items-center gap-2 cursor-pointer ${
+              activeTab === 'wallets_cashouts'
+                ? 'bg-[#0B2240] text-white'
+                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+            }`}
+          >
+            <Wallet className="w-4 h-4 text-[#FF8C00]" />
+            <span>
+              Soldes & Retraits (
+              {cashoutRequests.filter((c) => c.status === 'pending').length})
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('reports_billing')}
+            className={`px-4 py-2 rounded-xl text-xs font-extrabold flex items-center gap-2 cursor-pointer ${
+              activeTab === 'reports_billing'
+                ? 'bg-[#0B2240] text-white'
+                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+            }`}
+          >
+            <FileSpreadsheet className="w-4 h-4 text-[#FF8C00]" />
+            <span>Rapports & Facturation</span>
+          </button>
+        </div>
+      </div>
+
+      {/* ===================================================================== */}
+      {/* ONGLET 1 : CALCUL DES TARIFS & COMMISSIONS (15% / 85%)                */}
+      {/* ===================================================================== */}
+      {activeTab === 'pricing_commissions' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          {/* Simulateur tarifaire officiel */}
+          <div className="lg:col-span-6 bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
+            <h2 className="text-sm font-black text-slate-900">
+              Algorithme & Simulateur de Tarification des Courses
+            </h2>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">
+                  Catégorie de véhicule
+                </label>
+                <select
+                  value={simVehicle}
+                  onChange={(e) => setSimVehicle(e.target.value as VehicleCode)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white font-bold"
+                >
+                  {VEHICLE_CATEGORIES_LIST.map((v) => (
+                    <option key={v.code} value={v.code}>
+                      {v.displayName} ({v.baseFeeXOF} F + {v.ratePerKmXOF} F/km)
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">
+                  Distance (km)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  value={simDistanceKm}
+                  onChange={(e) => setSimDistanceKm(Number(e.target.value) || 1)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">
+                  Manutentionnaires (2 000 F / pers.)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={5}
+                  value={simPorters}
+                  onChange={(e) => setSimPorters(Math.max(0, Number(e.target.value) || 0))}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold"
+                />
+              </div>
+
+              <div className="flex items-end pb-2">
+                <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={simIncludeToll}
+                    onChange={(e) => setSimIncludeToll(e.target.checked)}
+                  />
+                  <span>Inclure péage corridor (&gt; 35 km)</span>
+                </label>
+              </div>
+            </div>
+
+            <div className="p-4 rounded-xl bg-[#0B2240] text-white space-y-2.5">
+              <div className="text-[11px] text-slate-300">{simResult.formulaSummary}</div>
+              <div className="grid grid-cols-3 gap-2 pt-2 border-t border-white/15">
+                <div>
+                  <div className="text-[10px] text-slate-300">Prix Course Client</div>
+                  <div className="text-base font-black text-white">
+                    {formatXOF(simResult.grossTotalXOF)}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] text-amber-300">
+                    Commission BAGO ({simResult.commissionRatePercent}%)
+                  </div>
+                  <div className="text-base font-black text-[#FF8C00]">
+                    {formatXOF(simResult.bagoCommissionXOF)}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] text-emerald-300">
+                    Gain Net Chauffeur ({simResult.driverSharePercent}%)
+                  </div>
+                  <div className="text-base font-black text-emerald-400">
+                    {formatXOF(simResult.driverNetEarningsXOF)}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Paramétrage commission & Grille des 6 véhicules */}
+          <div className="lg:col-span-6 bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
+            <h2 className="text-sm font-black text-slate-900">
+              Barème Officiel & Taux de Commission Plateforme
+            </h2>
+
+            <div className="flex items-center gap-3 p-3 rounded-xl bg-amber-50 border border-amber-200">
+              <div className="flex-1">
+                <label className="block text-xs font-black text-slate-800">
+                  Commission BAGO (%) — Gain net chauffeur automatique = {100 - commissionDraft}%
+                </label>
+              </div>
+              <input
+                type="number"
+                min={5}
+                max={25}
+                value={commissionDraft}
+                onChange={(e) => setCommissionDraft(Number(e.target.value) || 15)}
+                className="w-20 px-2.5 py-1.5 rounded-lg border border-amber-300 text-xs font-black text-center bg-white"
+              />
+              <button
+                type="button"
+                onClick={() => actions.updateCommissionRate(commissionDraft)}
+                className="px-3 py-1.5 rounded-lg bg-[#0B2240] text-white text-xs font-bold cursor-pointer"
+              >
+                Appliquer
+              </button>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 text-[11px] text-slate-500 uppercase">
+                    <th className="py-2">Véhicule</th>
+                    <th className="py-2">Charge max</th>
+                    <th className="py-2">Base</th>
+                    <th className="py-2 text-right">Tarif / km</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {VEHICLE_CATEGORIES_LIST.map((v) => (
+                    <tr key={v.code}>
+                      <td className="py-2.5 font-black text-slate-900">{v.displayName}</td>
+                      <td className="py-2.5 text-slate-600">{v.maxWeightKg} kg</td>
+                      <td className="py-2.5 font-bold">{formatXOF(v.baseFeeXOF)}</td>
+                      <td className="py-2.5 text-right font-black text-[#0B2240]">
+                        {formatXOF(v.ratePerKmXOF)}/km
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* ONGLET 2 : PORTEFEUILLES WAVE / ORANGE MONEY & VALIDATION RETRAITS    */}
+      {/* ===================================================================== */}
+      {activeTab === 'wallets_cashouts' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          {/* File des demandes de retrait chauffeurs */}
+          <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
+            <h2 className="text-sm font-black text-slate-900">
+              Demandes de Retrait Chauffeurs (Wave & Orange Money)
+            </h2>
+
+            <div className="space-y-3">
+              {cashoutRequests.map((req) => (
+                <div
+                  key={req.id}
+                  className="p-4 rounded-xl border border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-slate-50/60"
+                >
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-black text-slate-900">
+                        {req.driverName}
+                      </span>
+                      <span
+                        className={`text-[10px] font-black px-2 py-0.5 rounded-full uppercase ${
+                          req.method === 'wave'
+                            ? 'bg-sky-100 text-sky-800'
+                            : 'bg-orange-100 text-orange-800'
+                        }`}
+                      >
+                        {req.method === 'wave' ? 'Wave' : 'Orange Money'}
+                      </span>
+                    </div>
+                    <div className="text-xs text-slate-600 mt-0.5">
+                      Versement vers <strong>{req.destinationPhone}</strong> • {req.requestedAt}
+                    </div>
+                    {req.payoutReference && (
+                      <div className="text-[11px] font-mono text-emerald-700 mt-0.5">
+                        Réf. versement : {req.payoutReference}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-3">
+                    <div className="text-right">
+                      <div className="text-sm font-black text-[#0B2240]">
+                        {formatXOF(req.amountXOF)}
+                      </div>
+                      <div className="text-[10px] font-bold text-slate-500">
+                        {req.status === 'pending'
+                          ? 'En attente'
+                          : req.status === 'completed'
+                          ? 'Versé'
+                          : 'Refusé'}
+                      </div>
+                    </div>
+
+                    {req.status === 'pending' && (
+                      <div className="flex gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => actions.approveCashoutRequest(req.id)}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>Valider</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            actions.rejectCashoutRequest(req.id, 'Vérification solde requise')
+                          }
+                          className="px-2.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
+                        >
+                          <XCircle className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Soldes Portefeuilles & Recharge Crédit Prépayé */}
+          <div className="lg:col-span-5 space-y-5">
+            <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3">
+              <h3 className="text-sm font-black text-slate-900 flex items-center gap-2">
+                <PlusCircle className="w-4 h-4 text-[#FF8C00]" />
+                <span>Créditer un Portefeuille Prépayé Chauffeur</span>
+              </h3>
+              <select
+                value={topupDriverId}
+                onChange={(e) => setTopupDriverId(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold"
+              >
+                {drivers.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.fullName} (Crédit: {formatXOF(d.prepaidCreditXOF)})
+                  </option>
+                ))}
+              </select>
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="number"
+                  min={1000}
+                  step={1000}
+                  value={topupAmount}
+                  onChange={(e) => setTopupAmount(Number(e.target.value) || 0)}
+                  className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold"
+                />
+                <select
+                  value={topupChannel}
+                  onChange={(e) =>
+                    setTopupChannel(
+                      e.target.value as 'wave' | 'orange_money' | 'cash_agency'
+                    )
+                  }
+                  className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold"
+                >
+                  <option value="wave">Wave Sénégal</option>
+                  <option value="orange_money">Orange Money</option>
+                  <option value="cash_agency">Agence BAGO</option>
+                </select>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  actions.creditDriverPrepaid(topupDriverId, topupAmount, topupChannel)
+                }
+                className="w-full py-2 rounded-xl bg-[#0B2240] text-white text-xs font-black cursor-pointer"
+              >
+                Valider la recharge crédit
+              </button>
+            </div>
+
+            <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-2.5">
+              <h3 className="text-sm font-black text-slate-900">
+                Soldes Électroniques Flotte
+              </h3>
+              {drivers.map((d) => (
+                <div
+                  key={d.id}
+                  className="p-2.5 rounded-xl border border-slate-100 bg-slate-50 flex items-center justify-between text-xs"
+                >
+                  <div>
+                    <div className="font-black text-slate-900">{d.fullName}</div>
+                    <div className="text-[11px] text-slate-500">{d.vehiclePlate}</div>
+                  </div>
+                  <div className="text-right">
+                    <div className="font-black text-emerald-700">
+                      Net: {formatXOF(d.walletBalanceXOF)}
+                    </div>
+                    <div className="text-[11px] font-bold text-[#0B2240]">
+                      Crédit: {formatXOF(d.prepaidCreditXOF)}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* ONGLET 3 : RAPPORTS FINANCIERS, TRANSACTIONS & FACTURATION            */}
+      {/* ===================================================================== */}
+      {activeTab === 'reports_billing' && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
+              <div className="text-xs font-bold text-slate-500">Chiffre d’Affaires Brut</div>
+              <div className="text-xl font-black text-slate-900 mt-1">
+                {formatXOF(financialSummary.grossRevenueXOF)}
+              </div>
+            </div>
+            <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
+              <div className="text-xs font-bold text-slate-500">
+                Commissions BAGO Perçues
+              </div>
+              <div className="text-xl font-black text-[#FF8C00] mt-1">
+                {formatXOF(financialSummary.totalCommissionsXOF)}
+              </div>
+            </div>
+            <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
+              <div className="text-xs font-bold text-slate-500">
+                Revenus Nets Chauffeurs
+              </div>
+              <div className="text-xl font-black text-emerald-700 mt-1">
+                {formatXOF(financialSummary.totalDriverNetXOF)}
+              </div>
+            </div>
+            <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
+              <div className="text-xs font-bold text-slate-500">
+                Retraits Wave / OM Versés
+              </div>
+              <div className="text-xl font-black text-[#0B2240] mt-1">
+                {formatXOF(financialSummary.paidOutCashoutsXOF)}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            {/* Facturation & Export */}
+            <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-black text-slate-900 flex items-center gap-2">
+                  <Receipt className="w-4 h-4 text-[#FF8C00]" />
+                  <span>Rapports de Facturation</span>
+                </h2>
+                <button
+                  type="button"
+                  onClick={exportInvoicesCsv}
+                  className="px-3 py-1.5 rounded-xl bg-[#0B2240] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5 text-[#FF8C00]" />
+                  <span>Exporter CSV</span>
+                </button>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {orders
+                  .filter(
+                    (o) =>
+                      o.status !== 'cancelled' &&
+                      !invoices.some((inv) => inv.orderId === o.id)
+                  )
+                  .map((ord) => (
+                    <button
+                      key={ord.id}
+                      type="button"
+                      onClick={() => actions.generateOrderInvoice(ord.id)}
+                      className="px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-[11px] font-bold text-slate-800 hover:bg-amber-100 cursor-pointer"
+                    >
+                      + Facturer {ord.id} ({formatXOF(ord.totalPriceXOF)})
+                    </button>
+                  ))}
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-[11px] text-slate-500 uppercase">
+                      <th className="py-2">Facture</th>
+                      <th className="py-2">Course</th>
+                      <th className="py-2">Brut</th>
+                      <th className="py-2">Comm. BAGO</th>
+                      <th className="py-2 text-right">Net Chauffeur</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {invoices.map((inv) => (
+                      <tr key={inv.id}>
+                        <td className="py-2.5 font-mono font-bold text-slate-900">
+                          {inv.invoiceNumber}
+                        </td>
+                        <td className="py-2.5">
+                          {inv.orderId} ({inv.zoneCity})
+                        </td>
+                        <td className="py-2.5 font-bold">{formatXOF(inv.grossAmountXOF)}</td>
+                        <td className="py-2.5 font-black text-[#FF8C00]">
+                          {formatXOF(inv.bagoCommissionXOF)} ({inv.commissionRatePercent}%)
+                        </td>
+                        <td className="py-2.5 text-right font-black text-emerald-700">
+                          {formatXOF(inv.driverNetEarningsXOF)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Journal global des transactions */}
+            <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3">
+              <h2 className="text-sm font-black text-slate-900 flex items-center gap-2">
+                <Coins className="w-4 h-4 text-[#FF8C00]" />
+                <span>Historique Global des Transactions</span>
+              </h2>
+              <div className="space-y-2 max-h-[420px] overflow-y-auto pr-1">
+                {transactions.map((tx) => (
+                  <div
+                    key={tx.id}
+                    className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div>
+                      <div className="font-black text-slate-900">{tx.driverName}</div>
+                      <div className="text-[11px] text-slate-500">
+                        {tx.type} • {tx.channel} • {tx.referenceNumber}
+                      </div>
+                      <div className="text-[10px] text-slate-400">{tx.timestamp}</div>
+                    </div>
+                    <div className="text-right font-black text-[#0B2240]">
+                      {tx.type === 'deposit' ? '+' : '-'}
+                      {formatXOF(tx.amountXOF)}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
