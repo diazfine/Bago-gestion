@@ -96,4 +96,13 @@ export const DIRTY_DOZEN_SECURITY_CASES = [
     payload: { status: 'cancelled' },
     expected: 'PERMISSION_DENIED',
   },
+  {
+    id: 13,
+    name: 'Non-admin modifying /appConfig/client must fail',
+    collection: 'appConfig',
+    operation: 'update',
+    auth: { uid: 'regular_user', email_verified: true },
+    payload: { appId: 'client', updatedAtIso: '2026-12-06T00:00:00Z' },
+    expected: 'PERMISSION_DENIED',
+  },
 ] as const;

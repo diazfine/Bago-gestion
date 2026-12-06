@@ -38,7 +38,8 @@ export type RouteSpace =
   | 'administrateur'
   | 'administration'
   | 'direction'
-  | 'finances';
+  | 'finances'
+  | 'controle-apps';
 
 // ============================================================================
 // 1. SUPER-ADMINISTRATEUR & SYSTÈME (/administrateur)

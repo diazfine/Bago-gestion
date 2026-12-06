@@ -188,7 +188,11 @@ export const ManagementEcosystemProvider: React.FC<{ children: React.ReactNode }
   const cniDebounceTimersRef = useRef<Record<string, number>>({});
 
   const [backofficeUsers, setBackofficeUsers] = useState<BackofficeUserAccount[]>(() =>
-    loadPersistedSlice('backofficeUsers', INITIAL_BACKOFFICE_USERS)
+    loadPersistedSlice('backofficeUsers', INITIAL_BACKOFFICE_USERS).map((user) =>
+      user.roleCode === 'super_admin' && !user.allowedSpaces.includes('controle-apps')
+        ? { ...user, allowedSpaces: [...user.allowedSpaces, 'controle-apps'] }
+        : user
+    )
   );
   const [systemConfig, setSystemConfig] = useState<SystemConfigState>(() => {
     const loaded = loadPersistedSlice('systemConfig', INITIAL_SYSTEM_CONFIG);

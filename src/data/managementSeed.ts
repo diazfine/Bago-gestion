@@ -142,7 +142,13 @@ export const INITIAL_BACKOFFICE_USERS: BackofficeUserAccount[] = [
     phone: '+221 77 100 10 01',
     roleCode: 'super_admin',
     roleTitle: 'Super-Administrateur Système',
-    allowedSpaces: ['administrateur', 'administration', 'direction', 'finances'],
+    allowedSpaces: [
+      'administrateur',
+      'administration',
+      'direction',
+      'finances',
+      'controle-apps',
+    ],
     permissions: {
       canManageSystemConfig: true,
       canManageBackofficeUsers: true,

@@ -15,6 +15,7 @@ import {
   Menu,
   ServerCog,
   ShieldAlert,
+  SlidersHorizontal,
   Truck,
   X,
 } from 'lucide-react';
@@ -23,11 +24,13 @@ import {
   useFirebaseAuth,
   useGlobalBackofficeAuth,
 } from './context/ManagementEcosystemContext';
+import { RemoteAppControlProvider } from './context/RemoteAppControlContext';
 import { RouteSpace } from './types/management';
 import { SuperAdminPage } from './pages/SuperAdminPage';
 import { AdministrationPage } from './pages/AdministrationPage';
 import { DirectionPage } from './pages/DirectionPage';
 import { FinancesPage } from './pages/FinancesPage';
+import { RemoteAppsControlPage } from './pages/RemoteAppsControlPage';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FirebaseAuthModal } from './components/FirebaseAuthModal';
 
@@ -44,6 +47,14 @@ interface SpaceNavConfig {
 }
 
 const SPACE_NAV_ITEMS: SpaceNavConfig[] = [
+  {
+    space: 'controle-apps',
+    path: '/controle-apps',
+    shortLabel: 'Contrôle Apps',
+    title: 'Contrôle Client & Pro',
+    subtitle: 'Pilotage /appConfig temps réel',
+    icon: SlidersHorizontal,
+  },
   {
     space: 'administrateur',
     path: '/administrateur',
@@ -362,7 +373,20 @@ const UnifiedShell: React.FC = () => {
 
         <main className="flex-1 max-w-[1400px] w-full mx-auto px-4 sm:px-6 py-6">
           <Routes>
-            <Route path="/" element={<Navigate to="/administration" replace />} />
+            <Route path="/" element={<Navigate to="/controle-apps" replace />} />
+            <Route
+              path="/controle-apps"
+              element={
+                <RoleRouteGuard
+                  requiredSpace="controle-apps"
+                  activeUserId={activeUserId}
+                >
+                  <RemoteAppsControlPage
+                    onOpenFirebaseAuth={() => setAuthModalOpen(true)}
+                  />
+                </RoleRouteGuard>
+              }
+            />
             <Route
               path="/administrateur"
               element={
@@ -407,7 +431,7 @@ const UnifiedShell: React.FC = () => {
                 </RoleRouteGuard>
               }
             />
-            <Route path="*" element={<Navigate to="/administration" replace />} />
+            <Route path="*" element={<Navigate to="/controle-apps" replace />} />
           </Routes>
         </main>
       </div>
@@ -429,9 +453,11 @@ export default function App() {
   return (
     <ErrorBoundary>
       <ManagementEcosystemProvider>
-        <BrowserRouter>
-          <UnifiedShell />
-        </BrowserRouter>
+        <RemoteAppControlProvider>
+          <BrowserRouter>
+            <UnifiedShell />
+          </BrowserRouter>
+        </RemoteAppControlProvider>
       </ManagementEcosystemProvider>
     </ErrorBoundary>
   );

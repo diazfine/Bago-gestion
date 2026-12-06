@@ -29,6 +29,7 @@ const ALL_SPACES: { code: RouteSpace; label: string }[] = [
   { code: 'administration', label: '/administration' },
   { code: 'direction', label: '/direction' },
   { code: 'finances', label: '/finances' },
+  { code: 'controle-apps', label: '/controle-apps' },
 ];
 
 export const SuperAdminPage: React.FC = () => {
@@ -297,6 +298,7 @@ export const SuperAdminPage: React.FC = () => {
                         'administration',
                         'direction',
                         'finances',
+                        'controle-apps',
                       ]);
                     } else if (role === 'admin_logistique') {
                       setNewAllowedSpaces(['administration']);
@@ -961,6 +963,7 @@ export const SuperAdminPage: React.FC = () => {
                 <option value="administration">/administration</option>
                 <option value="direction">/direction</option>
                 <option value="finances">/finances</option>
+                <option value="controle-apps">/controle-apps</option>
               </select>
 
               <select

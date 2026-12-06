@@ -63,7 +63,7 @@ service cloud.firestore {
         data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120 &&
         data.email is string && data.email.size() >= 5 && data.email.size() <= 160 &&
         data.roleCode in ['super_admin', 'admin_logistique', 'direction_generale', 'responsable_finances'] &&
-        data.allowedSpaces is list && data.allowedSpaces.size() >= 1 && data.allowedSpaces.size() <= 4 &&
+        data.allowedSpaces is list && data.allowedSpaces.size() >= 1 && data.allowedSpaces.size() <= 5 &&
         data.allowedSpaces[0] is string &&
         data.isActive is bool;
     }
@@ -126,6 +126,68 @@ service cloud.firestore {
         data.keys().hasOnly(['configKey', 'payload', 'updatedAtIso']) &&
         data.configKey is string && data.configKey.size() <= 64 &&
         data.payload is map;
+    }
+
+    function isValidAppClientConfig(data) {
+      return data.appId == 'client' &&
+        data.keys().hasAll([
+          'appId', 'updatedAtIso', 'authOnboarding', 'homeScreen',
+          'savedLocationsAndDeepLink', 'transportOrder', 'rideTrackingAndHistory',
+          'warehousesListings', 'navigationAndGlobals'
+        ]) &&
+        data.keys().hasOnly([
+          'appId', 'updatedAtIso', 'updatedBy', 'authOnboarding', 'homeScreen',
+          'savedLocationsAndDeepLink', 'transportOrder', 'rideTrackingAndHistory',
+          'warehousesListings', 'navigationAndGlobals'
+        ]) &&
+        data.updatedAtIso is string && data.updatedAtIso.size() <= 64 &&
+        (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 160)) &&
+        data.authOnboarding is map &&
+        data.homeScreen is map &&
+        data.savedLocationsAndDeepLink is map &&
+        data.transportOrder is map &&
+        data.rideTrackingAndHistory is map &&
+        data.warehousesListings is map &&
+        data.navigationAndGlobals is map;
+    }
+
+    function isValidAppProConfig(data) {
+      return data.appId == 'bagoPro' &&
+        data.keys().hasAll([
+          'appId', 'updatedAtIso', 'driverAuth', 'registrationAndDocs',
+          'statusDispatchAndRadius', 'missionAndNegotiation', 'mapsAndNavigation',
+          'walletCommissionAndCashout', 'interfaceAndNav'
+        ]) &&
+        data.keys().hasOnly([
+          'appId', 'updatedAtIso', 'updatedBy', 'driverAuth', 'registrationAndDocs',
+          'statusDispatchAndRadius', 'missionAndNegotiation', 'mapsAndNavigation',
+          'walletCommissionAndCashout', 'interfaceAndNav'
+        ]) &&
+        data.updatedAtIso is string && data.updatedAtIso.size() <= 64 &&
+        (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 160)) &&
+        data.driverAuth is map &&
+        data.registrationAndDocs is map &&
+        data.registrationAndDocs.docValidationMode in ['auto_approved', 'manual_pending'] &&
+        data.registrationAndDocs.activeZones is map &&
+        data.statusDispatchAndRadius is map &&
+        data.statusDispatchAndRadius.maxSearchRadiusKm is number &&
+        data.statusDispatchAndRadius.maxSearchRadiusKm >= 1 &&
+        data.statusDispatchAndRadius.maxSearchRadiusKm <= 500 &&
+        data.missionAndNegotiation is map &&
+        data.mapsAndNavigation is map &&
+        data.walletCommissionAndCashout is map &&
+        data.walletCommissionAndCashout.commissionBlockPercent is number &&
+        data.walletCommissionAndCashout.commissionBlockPercent >= 0 &&
+        data.walletCommissionAndCashout.commissionBlockPercent <= 50 &&
+        data.walletCommissionAndCashout.minCashoutAmountXOF is number &&
+        data.walletCommissionAndCashout.minCashoutAmountXOF >= 500 &&
+        data.walletCommissionAndCashout.minCashoutAmountXOF <= 1000000 &&
+        data.interfaceAndNav is map;
+    }
+
+    function isValidAppConfig(appId, data) {
+      return (appId == 'client' && isValidAppClientConfig(data)) ||
+        (appId == 'bagoPro' && isValidAppProConfig(data));
     }
 
     function isValidCashoutRequest(data) {
@@ -209,7 +271,7 @@ service cloud.firestore {
           'actorName', 'actorRole', 'actionType', 'summary', 'details', 'targetId'
         ]) &&
         isValidId(data.id) &&
-        data.domain in ['administrateur', 'administration', 'direction', 'finances'] &&
+        data.domain in ['administrateur', 'administration', 'direction', 'finances', 'controle-apps'] &&
         data.severity in ['info', 'warning', 'critical'] &&
         data.summary is string && data.summary.size() <= 240;
     }
@@ -314,6 +376,14 @@ service cloud.firestore {
     match /system_config/{configKey} {
       allow get, list: if isAdmin();
       allow create, update: if isAdmin() && isValidId(configKey) && isValidSystemConfig(incoming());
+      allow delete: if isAdmin();
+    }
+
+    // Configuration distante temps réel Bago Client & Bago Pro (/appConfig/client et /appConfig/bagoPro)
+    match /appConfig/{appId} {
+      allow get: if appId in ['client', 'bagoPro'] || isAdmin();
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(appId) && isValidAppConfig(appId, incoming());
       allow delete: if isAdmin();
     }
 

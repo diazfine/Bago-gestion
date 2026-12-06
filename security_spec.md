@@ -7,6 +7,7 @@
 4. **Intégrité des Journaux & Transactions**: `audit_logs`, `wallets_transactions` et `invoices` n'autorisent ni modification ni suppression par les utilisateurs standard.
 5. **Verrouillage des États Terminaux**: Les courses (`orders`) passées à `delivered` ou `cancelled` et les demandes de retrait (`cashout_requests`) passées à `completed` ou `rejected` ne peuvent plus être modifiées par des non-administrateurs.
 6. **Validation stricte des IDs et tailles**: Tout ID de document vérifie `isValidId(id)` (`<= 128` caractères alphanumériques/`_`/`-`), et chaque champ chaîne vérifie `.size() <= MAX`.
+7. **Contrôle des configurations distantes `/appConfig/{appId}`**: Seuls les deux documents publics sans PII (`client`, `bagoPro`) sont lisibles par `get`. Toute création, mise à jour, suppression ou requête `list` sur `/appConfig` est réservée aux administrateurs vérifiés avec validation stricte des sections et bornes numériques.
 
 ## 2. Les 12 Payloads "Dirty Dozen" (Doivent tous retourner `PERMISSION_DENIED`)
 1. Lecture anonyme de `/drivers/drv-moto-01` sans authentification (`request.auth == null`).

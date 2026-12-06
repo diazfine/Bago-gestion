@@ -27,6 +27,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
+import type { BagoClientAppConfig, BagoProAppConfig } from './types/appConfig';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
@@ -417,3 +418,54 @@ export async function writeBoundedCollectionSeed<K extends ManagedCollectionName
     handleFirestoreError(error, OperationType.WRITE, collectionName);
   }
 }
+
+export type RemoteAppConfigId = 'client' | 'bagoPro';
+export type RemoteAppConfigPayload<T extends RemoteAppConfigId> = T extends 'client'
+  ? BagoClientAppConfig
+  : BagoProAppConfig;
+
+export function subscribeAppConfigDoc<T extends RemoteAppConfigId>(
+  appId: T,
+  onData: (config: RemoteAppConfigPayload<T> | null, exists: boolean) => void,
+  onErrorCallback?: (error: unknown) => void
+): () => void {
+  const path = `appConfig/${appId}`;
+  const ref = doc(db, 'appConfig', appId);
+  return onSnapshot(
+    ref,
+    (snapshot) => {
+      if (!snapshot.exists()) {
+        onData(null, false);
+        return;
+      }
+      onData(snapshot.data() as RemoteAppConfigPayload<T>, true);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.GET, path);
+      } catch (wrapped) {
+        if (onErrorCallback) {
+          onErrorCallback(wrapped);
+        }
+      }
+    }
+  );
+}
+
+export async function saveAppConfigDoc<T extends RemoteAppConfigId>(
+  appId: T,
+  config: RemoteAppConfigPayload<T>
+): Promise<void> {
+  const path = `appConfig/${appId}`;
+  const cleanPayload = stripUndefinedDeep({
+    ...config,
+    appId,
+    updatedAtIso: new Date().toISOString(),
+  });
+  try {
+    await setDoc(doc(db, 'appConfig', appId), cleanPayload, { merge: true });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+

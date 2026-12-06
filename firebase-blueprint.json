@@ -182,6 +182,17 @@
         "status": { "type": "string", "enum": ["open", "in_progress", "resolved"] }
       },
       "required": ["id", "orderId", "status"]
+    },
+    "AppConfigDocument": {
+      "title": "AppConfigDocument",
+      "description": "Configuration distante en temps réel (feature flags ON/OFF, zones, seuils) pour Bago Client (/appConfig/client) et Bago Pro (/appConfig/bagoPro).",
+      "type": "object",
+      "properties": {
+        "appId": { "type": "string", "enum": ["client", "bagoPro"] },
+        "updatedAtIso": { "type": "string", "maxLength": 64 },
+        "updatedBy": { "type": "string", "maxLength": 160 }
+      },
+      "required": ["appId", "updatedAtIso"]
     }
   },
   "firestore": {
@@ -236,6 +247,10 @@
     "/audit_logs/{logId}": {
       "schema": { "$ref": "#/entities/AuditLog" },
       "description": "Journal d'audit et sécurité."
+    },
+    "/appConfig/{appId}": {
+      "schema": { "$ref": "#/entities/AppConfigDocument" },
+      "description": "Documents de configuration distante temps réel (/appConfig/client et /appConfig/bagoPro)."
     }
   }
 }
